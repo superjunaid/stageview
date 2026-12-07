@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest an idea for StageView.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: What are you trying to do?
+      description: Describe the recording or studio job, not just the button. "When I record a podcast intro, I want to..."
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: Workarounds, other apps, or what gets in the way.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like StageView to do?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Set and screens
+        - Prompter
+        - Slides
+        - Recording and signal
+        - Picture
+        - Finishing
+        - Remote and Stream Deck
+        - PodGlue
+        - Other
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Sketches, examples from other apps, your setup.

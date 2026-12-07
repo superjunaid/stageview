@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # StageView needs the macOS 26 SDK or later (on-device SpeechAnalyzer).
+      - name: Select the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          swift --version
+
+      - name: Build
+        run: |
+          swift build 2>&1 | tee build.log
+          if grep -q 'warning:' build.log; then
+            echo "::error::swift build produced warnings; StageView keeps the build warning-free."
+            exit 1
+          fi
+
+      - name: Test
+        run: swift test

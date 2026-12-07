@@ -1,0 +1,171 @@
+# Developing StageView
+
+Notes for building, testing and releasing StageView. For what the app does, see the [README](../README.md).
+
+## Layout
+
+| Path | What's there |
+|---|---|
+| `Sources/StageView/` | The app: SwiftUI views and `ObservableObject` controllers (camera, recorder, prompter, remote, finishing, PodGlue client) |
+| `Tests/StageViewTests/` | XCTest suite. Hardware-free: camera formats, looks, framing, signal health and the PodGlue client are tested as plain values or against `MockHTTP` |
+| `App/` | `Info.plist`, entitlements and the app icon |
+| `build.sh` | Builds a universal `build/StageView.app` with the Command Line Tools only |
+| `scripts/` | Release and maintainer scripts (see below) |
+| `StageView.xcodeproj` | Optional Xcode project for debugging in Xcode; `swift build` and `build.sh` don't need it |
+
+## Building
+
+Only Apple's Command Line Tools are needed (`xcode-select --install`), not Xcode. The code uses the macOS 26 SDK (on-device `SpeechAnalyzer`), while still running on macOS 14 and later.
+
+```sh
+swift build     # debug build, should finish with no warnings
+swift test      # the test suite
+./build.sh      # universal (arm64 + x86_64) build/StageView.app and build/StageView.zip
+```
+
+### Signing
+
+`build.sh` picks a signing identity from your login keychain, in this order:
+
+1. `SIGN_IDENTITY` from the environment, if set (`SIGN_IDENTITY=- ./build.sh` forces ad hoc).
+2. The first `Developer ID Application: ...` certificate.
+3. The first `Apple Development: ...` certificate.
+4. Ad hoc (`-`), when there's no certificate at all.
+
+With a real certificate the app is signed with the hardened runtime and `App/StageView.entitlements` (camera, microphone, Apple Events for Keynote), so macOS treats every build as the same app and keeps its camera and microphone permission. Ad hoc builds run fine on the Mac that built them, but macOS may ask for permission again after each rebuild, and they can't be notarized or shared with other Macs without Gatekeeper warnings. The app is not sandboxed.
+
+Shipping your own build of a fork? Change the bundle identifier (`com.podglue.stageview` in `build.sh` and `StageView.xcodeproj`) so it doesn't collide with official StageView releases.
+
+### Testing without a camera
+
+Play a video file in place of the camera:
+
+```sh
+open --env STAGEVIEW_TEST_CAMERA=/path/to/video.mp4 build/StageView.app
+```
+
+### App icon
+
+Edit `scripts/make-icon.swift` and run:
+
+```sh
+swift scripts/make-icon.swift App/Assets.xcassets/AppIcon.appiconset
+```
+
+### Version
+
+`VERSION` in `build.sh` is the marketing version; keep it in sync with `MARKETING_VERSION` in `StageView.xcodeproj`. The build number (`CFBundleVersion`) is the commit count by default; set `BUILD_NUMBER` to override it, for example `BUILD_NUMBER=120 ./build.sh`. It must only go up between releases.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs `swift build` and `swift test` on every pull request, on a GitHub-hosted macOS runner, with no secrets.
+
+`.github/workflows/release.yml` is a draft, manual-only (`workflow_dispatch`) release workflow that would build, sign with the Developer ID certificate and notarize with an App Store Connect API key. It does nothing until a maintainer adds the secrets listed at the top of the file and removes its guard. Releases are made locally for now (below).
+
+## Releases (maintainers only)
+
+StageView is distributed directly (Developer ID + notarization), not through the Mac App Store. These scripts need the maintainer's Apple Developer account and aren't needed to build or contribute:
+
+- `scripts/release.sh` builds with `build.sh`, checks it's signed with Developer ID, notarizes it with `notarytool`, staples the ticket and zips it. See the comments at the top for the one-time keychain setup.
+- `scripts/publish.sh notes.md` creates the GitHub release and uploads the zip to the public downloads repository that the website links to.
+- `scripts/install-remote.sh user@host` copies a build to another Mac over ssh and installs it, refusing while StageView is recording there (quitting mid-take cuts the recording short).
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| Return | Go live with the selected background |
+| → / Page Down | Next background (next slide in Present with a deck open) |
+| ← / Page Up | Previous background (previous slide in Present with a deck open) |
+| Space | Play / pause video |
+| R | Restart video |
+| B or . | Blackout on/off |
+| T | Lower third on/off |
+| P | Rehearse (prompter start / pause) |
+| ↑ / ↓ | Prompter back / ahead a little |
+| [ / ] | Prompter slower / faster (Timed) |
+| ⌘1 / ⌘2 / ⌘3 | Record / Present / Backdrop mode |
+| ⌘R | Start / stop recording |
+| ⌥⌘R | Pause / resume recording |
+| ⌘⌫ | Clear backdrop |
+| ⇧⌘O | Turn backdrop off / on (the same as Screen = None) |
+| ⇧⌘R | Phone Remote & Stream Deck (Settings → Remote) |
+| ⇧⌘C | Camera preview |
+| ⇧⌘P | Prompter window |
+| ⌃⌘P | Show/hide prompter (works from any app, e.g. with Zoom in front) |
+| ⌃⌘M | Mirror main screen to prompter |
+| ⌃⌘T | Prompter click-through on/off (works from any app while the prompter is see-through) |
+
+Arrow and Page keys mean most presentation clickers work out of the box.
+
+## Remote API and Stream Deck links
+
+## Phone remote
+
+Open **Show → Phone Remote & Stream Deck…** (⇧⌘R, or Settings → Remote), switch the remote on and scan the QR code. The link carries a private
+key, so others on the network can't control your screen. macOS may ask to allow incoming
+connections the first time; click **Allow**. The remote runs on port 8686.
+
+In the same panel, the switch turns the remote off entirely (nothing listens on the network until
+you turn it back on), and **New Key…** replaces the access key so old links and Stream Deck keys
+stop working. The remote is plain HTTP on your local network: fine at home or in the studio, but
+avoid using it on public Wi-Fi.
+### Stream Deck
+
+In Settings → Remote, open **Stream Deck links**, copy a link and add it to a Stream Deck **Website** action with
+"GET request in background" on. Actions: `go`, `next`, `prev`, `blackout`, `text`, `record`, `record-pause&state=on|off|toggle` (pause or resume the recording),
+`clear`, `prompter`, `prompter-restart`, `script-next`, `script-prev`, `faster`, `slower`, `best`, `finish-all`, `finish-approve`, `grid`, `center-lines`, `centering`, `look-off`, `mirror&state=on|off|toggle`,
+`prompter-screen` (show/hide the prompter), `slide-next`, `slide-prev`, `prompter-clickthrough&state=on|off|toggle`,
+`prompter-opacity&value=0-100` (the prompter screen's dimming; `target=screen` is optional, and `target=floating` is accepted and ignored since the floating prompter was dropped),
+`look&name=<preset>` (natural, broadcast, warm-studio, vibrant) for a software look,
+`overlays&state=on|off|toggle` (every web overlay at once), `overlay&name=<overlay name>&state=on|off|toggle` (one web overlay;
+`overlay` without a name is still the lower third), and
+`live&name=<background name>` for a specific background.
+
+The remote's state (`/api/state`) includes `webOverlays`: the all-overlays switch (`on`) and each overlay's `name`, `enabled`,
+`showing`, `target`, `opacity` and `status` (`off`, `loading`, `live` or `failed`, with the reason in `message`).
+### Web overlays (VOCA and other browser sources)
+
+Tools like VOCA (live captions with speaker names and colours, translation, voice-triggered lower thirds and graphics),
+Streamlabs alerts or your own HTML page give you a **browser-source URL**: a web page with a transparent background, meant
+for OBS, Ecamm Live or mimoLive. StageView can show that page itself, so what you see and record includes it.
+
+1. In VOCA (or the other tool), copy the overlay's browser-source URL. VOCA serves it from this Mac, so it looks like
+   `http://localhost:…/…`; local network addresses (`192.168.…`, `name.local`) work too.
+2. In StageView open **Settings → Overlays**, click **Add Overlay** and paste the URL, then press Return (or **Load**).
+   **File…** uses an HTML file on this Mac instead.
+3. Pick where it shows: **Camera** (the preview and the program recording), **Backdrop** (the screen behind you, over
+   the live background) or **Both**.
+4. Check the status next to the name: **Loading**, **Live**, or **Failed** with the reason. A page that can't be reached
+   (VOCA not open yet) is tried again after 1, 2, 4, 8, 16 and then every 30 seconds, so it appears once VOCA is running.
+   **Reload** loads it again from the start.
+
+Each overlay also has an **opacity**, its place on the camera picture (**Above lower third**, the default so captions sit
+on top, or **Below lower third**), a **frame rate** for the camera picture (15, 24 or 30 fps, 30 by default) and
+**Custom CSS** added to the page (it starts with OBS's default, `body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overflow: hidden; }`).
+Up to four overlays; most people use one.
+
+- The **Overlays** button by Record (there once an overlay is set up), **Show → Show Web Overlays**, the phone remote and
+  `overlays&state=` show or hide them all; `overlay&name=VOCA&state=on|off|toggle` switches one. Settings → Remote →
+  Stream Deck links lists both kinds, by name. These are plain GET links, so anything that can call a URL on a trigger can use them.
+- The monitors show **OVERLAY** while one is showing on that picture.
+- Camera overlays are in the preview, the prompter's self-view and the program recording. The **clean copy and ISO files never have them.**
+- Pages are laid out 1920 wide (like a 1920×1080 browser source) and drawn at the camera's resolution. They're muted and
+  can't be clicked. Settings → Camera → Advanced shows what they cost (**Web overlays**: snapshot time and what compositing
+  adds per frame). On an Apple silicon Mac a 1080p overlay adds about 0.2 ms per frame to the program; taking each frame
+  of the page happens off the camera's queue.
+- Only `http`, `https` and files you pick. Plain `http` is allowed for local addresses only (App Transport Security's
+  local networking exception); anything on the internet needs `https`.
+
+### StageView's picture in Ecamm Live
+
+StageView has no virtual camera or NDI output. To bring its program (camera, look, green screen, lower third and web
+overlays) into Ecamm Live today, open **Show → Camera Preview…** (⇧⌘C), make that window the size you want, and add it
+in Ecamm Live as a shared window (Ecamm's screen and window sharing). That window shows the program as it's recorded,
+except while you hold **Before** in Picture Quality, which shows the picture without the look there. Use the Camera
+window rather than the prompter, whose self-view is mirrored. The backdrop is a full-screen window on its own display,
+so it can be shared the same way.
+
+## PodGlue
+
+The optional PodGlue client lives in `PodGlue*.swift`. It signs in with OAuth 2.0 authorization code + PKCE through the `stageview://oauth/callback` URL scheme, using the public client id in `Info.plist` (`PodGlueClientID`; it is not a secret). Tokens go in the Keychain. If the client id is empty, everything PodGlue stays hidden. Tests use `MockHTTP` and never reach the network.

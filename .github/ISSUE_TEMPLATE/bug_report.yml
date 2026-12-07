@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in StageView doesn't work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. For security problems, please don't use this form; see SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open StageView in Record mode
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: stageview-version
+    attributes:
+      label: StageView version
+      description: StageView menu, About StageView (for example 0.16.0 (73)), or "built from source at <commit>".
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: macOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: mac-model
+    attributes:
+      label: Mac model
+      placeholder: MacBook Pro 14-inch, M3 Pro, 2023
+    validations:
+      required: true
+  - type: input
+    id: capture-device
+    attributes:
+      label: Camera / capture device
+      description: The camera and how it's connected (built-in, USB webcam, camera over USB, HDMI capture card), plus the microphone if relevant.
+      placeholder: Camera over HDMI into a capture card; USB microphone
+  - type: input
+    id: displays
+    attributes:
+      label: Displays
+      description: How many displays, and which is the backdrop, prompter and control screen.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, recordings or logs
+      description: Anything that helps. Please remove anything private (names, script text, network addresses, remote links with keys).
