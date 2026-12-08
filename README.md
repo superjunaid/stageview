@@ -48,7 +48,7 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 - **Display mirroring:** one click puts your main screen on the prompter monitor (to see a Zoom call in the glass) and one click brings the prompter back. Only the prompter display changes.
 - **Menu bar mode:** close the control window and StageView keeps running in the menu bar, with the backdrop still on the TV, so you can switch backgrounds, change slides or start recording while another app is in front.
 
-<!-- screenshot: Backdrop mode with Preview and Live side by side (suggested file: assets/stageview-backdrop.png) -->
+<p align="center"><img src="assets/stageview-backdrop.png" width="560" alt="Backdrop mode: the camera preview with the presenter keyed over a city-view office background, above the Backdrop monitor showing the same background on air."></p>
 
 ### Prompter
 
@@ -69,6 +69,9 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 - **Continue This Take:** record more and join it onto your last take, without re-encoding.
 - **Clean and ISO tracks:** optionally record a clean copy without graphics, ISO tracks (camera alone and microphone alone), and a separate `.m4a` audio file for podcast editing.
 - **Green screen fill:** replace a green screen (or the TV behind you) with any background, keyed on your Mac.
+
+<p align="center"><img src="assets/stageview-greenscreen.png" width="760" alt="Green screen before and after: on the left the presenter in front of a small green screen that doesn't fill the frame; on the right the whole frame filled with a digital-rain background, keyed on the Mac."></p>
+
 - **Lower thirds and titles:** one button for lower-third or centered text, on camera or on the backdrop.
 - **Signal diagnostics:** see what the camera really delivers (resolution, pixel format, frame rate), pick its best format, and get a warning when frames drop.
 - **Framing guides:** rule-of-thirds grid, center lines and an optional centering hint from on-device face detection. Guides show in the preview only, never in a recording.
