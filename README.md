@@ -102,6 +102,44 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 
 <!-- screenshot: phone remote in a phone browser next to a Stream Deck (suggested file: assets/stageview-remote.png) -->
 
+### Let AI agents run your studio (MCP)
+
+StageView ships with an [MCP](https://modelcontextprotocol.io) server, so Claude Desktop, Claude Code or any other MCP app on your Mac can check and run a session: start and pause recordings, load a script and roll the prompter, put a background live, black out the backdrop, change slides, the look, the lower third and web overlays, and load PodGlue episodes.
+
+1. In StageView open **Settings → Remote** and turn on **Allow AI agents (MCP)** (off until you turn it on).
+2. Click **Copy Claude Desktop Config** or **Copy Claude Code Command** and use it:
+   - **Claude Desktop:** Claude → Settings → Developer → Edit Config, add the `stageview` entry to `claude_desktop_config.json`, and restart Claude:
+
+     ```json
+     {
+       "mcpServers": {
+         "stageview": {
+           "command": "/Applications/StageView.app/Contents/MacOS/stageview-mcp"
+         }
+       }
+     }
+     ```
+
+   - **Claude Code:**
+
+     ```sh
+     claude mcp add stageview -- /Applications/StageView.app/Contents/MacOS/stageview-mcp
+     ```
+
+   - **Other MCP apps:** add a stdio server whose command is `StageView.app/Contents/MacOS/stageview-mcp`.
+3. Keep StageView open while the agent works. Add `--launch` after the helper's path to have it open StageView when it isn't running.
+
+Things to ask:
+
+- "What's StageView doing right now?"
+- "Load the lighting script, switch to Record mode and start rehearsing."
+- "Put the Capitol background live and show a lower third for Sam Rivera, Host."
+- "Start recording. ... Pause. ... Resume. ... Stop and star that take."
+- "Black out the backdrop and turn the VOCA overlay off."
+- "Load the PodGlue episode about microphones, then after the take, send it to PodGlue."
+
+The tools: `get_status`, `set_mode`, `start_recording`, `stop_recording`, `pause_recording`, `resume_recording`, `continue_last_take`, `star_best_take`, `list_scripts`, `load_script`, `rehearse`, `restart_script`, `show_prompter`, `hide_prompter`, `set_prompter_click_through`, `list_backgrounds`, `go_live`, `next_background`, `previous_background`, `blackout`, `clear_backdrop`, `next_slide`, `previous_slide`, `set_look`, `show_lower_third`, `hide_lower_third`, `set_overlay`, `set_all_overlays`, `list_episodes`, `load_episode_script` and `send_take_to_podglue`. None of them deletes anything, and `send_take_to_podglue` only sends once the agent passes `confirm: true` (it's told to ask you first).
+
 ### PodGlue (optional)
 
 - **Connect to PodGlue:** sign in to see your shows and episodes, load episode scripts straight into the prompter (with the guest's name prefilled in the lower third), and **Send take** to upload a recording for editing.
@@ -115,6 +153,7 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 - **Speech recognition is on-device.** Voice following, transcripts and captions use Apple's on-device speech models (macOS downloads a language model from Apple the first time it's needed). Your audio is not sent anywhere.
 - **No telemetry.** StageView has no analytics, crash reporting or tracking.
 - **The phone remote is local.** It listens only on your local network, only while it's turned on, and only answers requests that carry your private key. It is plain HTTP, so avoid using it on public Wi-Fi.
+- **AI agents only on this Mac, only when you allow them.** With **Allow AI agents (MCP)** on, StageView listens on 127.0.0.1 (this Mac only, never the network) for its helper, which an MCP app runs. Each call carries a key from StageView's preferences, readable only by your user account. The agent itself is whichever AI app you set up, under that app's own privacy terms.
 - **PodGlue only when you sign in.** StageView talks to PodGlue only after you connect your account, and only uploads a take when you press **Send take**. Sign-in tokens are kept in your Mac's Keychain.
 
 ---

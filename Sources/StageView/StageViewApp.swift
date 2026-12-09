@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         show.camera = camera
         show.scripts = scripts
+        show.podglue = podglue
         scripts.camera = camera
         camera.recordingName = { [unowned self] in scripts.recordingName }
         camera.onRecordingStarted = { [unowned self] continuing in

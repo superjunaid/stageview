@@ -1103,6 +1103,7 @@ struct Badge: View {
 
 struct RemotePanel: View {
     @ObservedObject var remote: RemoteServer
+    let agents: AgentServer
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1141,6 +1142,8 @@ struct RemotePanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Divider()
+            AgentPanel(agents: agents)
         }
         .padding(20)
         .frame(width: 420)

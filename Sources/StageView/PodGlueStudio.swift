@@ -323,12 +323,14 @@ final class PodGlueStudio: ObservableObject {
         return episode.id
     }
 
-    /// Loads an episode's script into the prompter and its guest into the lower third.
-    func open(_ summary: PodGlueEpisodeSummary) {
-        guard let api, isSignedIn else { return }
+    /// Loads an episode's script into the prompter and its guest into the lower third. The task
+    /// is returned so an agent can wait for it (the window doesn't need to).
+    @discardableResult
+    func open(_ summary: PodGlueEpisodeSummary) -> Task<Void, Never>? {
+        guard let api, isSignedIn else { return nil }
         loadingEpisodeID = summary.id
         episodeMessage = nil
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             do {
                 async let episodeReply = api.episode(summary.id)
                 async let scriptReply = api.script(episode: summary.id)
@@ -365,6 +367,25 @@ final class PodGlueStudio: ObservableObject {
         let next = LowerThirdPrefill.apply(current: current, previouslyFilled: lastPrefill, guest: guest)
         lastPrefill = LowerThirdPrefill.apply(current: .init(title: "", subtitle: ""), previouslyFilled: nil, guest: guest)
         if next != current { lowerThird.set(next) }
+    }
+
+    // MARK: For AI agents
+
+    /// The account's shows, episodes and one episode, fetched for an agent without changing
+    /// what the Scripts tab shows.
+    func fetchShows() async throws -> [PodGlueShow] {
+        guard let api, isSignedIn else { throw PodGlueError.notSignedIn }
+        return try await api.shows()
+    }
+
+    func fetchEpisodes(show: String, stage: String?, query: String?) async throws -> [PodGlueEpisodeSummary] {
+        guard let api, isSignedIn else { throw PodGlueError.notSignedIn }
+        return try await api.episodes(show: show, stage: stage, query: query, limit: Self.pageSize).episodes
+    }
+
+    func fetchEpisode(_ id: String) async throws -> PodGlueEpisode {
+        guard let api, isSignedIn else { throw PodGlueError.notSignedIn }
+        return try await api.episode(id)
     }
 
     // MARK: Recording

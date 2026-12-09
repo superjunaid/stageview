@@ -146,6 +146,8 @@ final class ShowController: ObservableObject {
     /// Browser-source pages (VOCA captions and graphics) over the camera and the backdrop.
     let webOverlays = WebOverlays()
     weak var scripts: ScriptLibrary?
+    /// For AI agents' PodGlue tools.
+    weak var podglue: PodGlueStudio?
     /// The left monitor shows the camera, or the next item to go live.
     /// What the left monitor shows: the program (camera + graphics), the next background, or the script.
     enum MonitorMode: String { case program, next, script, slides }
@@ -252,6 +254,12 @@ final class ShowController: ObservableObject {
     let player = AVPlayer()
     let previewPlayer = AVPlayer()
     private(set) lazy var remote = RemoteServer(show: self)
+    /// AI agents on this Mac (the stageview-mcp helper), separate from the phone remote.
+    private(set) lazy var agents: AgentServer = {
+        // Made on the main thread, like everything else here (start() and the Settings window).
+        let runner = MainActor.assumeIsolated { AgentToolRunner(studio: LiveStudio(show: self)) }
+        return AgentServer { await runner.run($0) }
+    }()
     private lazy var output = ScreenWindowController(title: "StageView Backdrop") { [unowned self] in
         AnyView(OutputView(onScreen: true).environmentObject(self))
     }
@@ -417,6 +425,7 @@ final class ShowController: ObservableObject {
         }
         refreshScreens()
         remote.start()
+        agents.start()
     }
 
     // MARK: Slides

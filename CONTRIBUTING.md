@@ -27,7 +27,7 @@ No camera? `open --env STAGEVIEW_TEST_CAMERA=/path/to/video.mp4 build/StageView.
 - **Keep `swift build` warning-free.** A pull request that adds a compiler warning won't be merged.
 - **Match the surrounding code.** Short comments that explain why, plain English in UI text, no new dependencies without discussing them first (StageView has none today).
 - **Respect the recording.** Nothing should interrupt, drop frames from or corrupt a take in progress. Changes to the camera, compositor or recorder paths need extra care and a note in the PR on how you tested them.
-- **Privacy stays the default.** No telemetry, no network calls outside the optional PodGlue client and the local phone remote.
+- **Privacy stays the default.** No telemetry, no network calls outside the optional PodGlue client, the local phone remote and the loopback-only agent server.
 
 ## Tests
 

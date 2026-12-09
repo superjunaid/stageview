@@ -136,7 +136,7 @@ final class RemoteServer: ObservableObject {
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
-            if let request = Request(buffer) {
+            if let request = HTTPRequest(buffer) {
                 let response = respond(to: request)
                 connection.send(content: response.data, completion: .contentProcessed { _ in connection.cancel() })
             } else if done || error != nil || buffer.count > 1_000_000 {
@@ -147,12 +147,12 @@ final class RemoteServer: ObservableObject {
         }
     }
 
-    private func respond(to request: Request) -> Response {
+    private func respond(to request: HTTPRequest) -> HTTPResponse {
         let authorized = request.query["k"] == token || request.headers["x-token"] == token
         switch (request.method, request.path) {
         case ("GET", "/"):
             return authorized
-                ? Response(type: "text/html; charset=utf-8", body: Data(RemotePage.html.utf8))
+                ? HTTPResponse(type: "text/html; charset=utf-8", body: Data(RemotePage.html.utf8))
                 : .text(403, "Open the link from StageView (Show → Phone Remote & Stream Deck) to connect.")
         case _ where !authorized:
             return .text(403, "Forbidden")
@@ -170,7 +170,7 @@ final class RemoteServer: ObservableObject {
         case ("GET", let path) where path.hasPrefix("/thumb/"):
             guard let id = UUID(uuidString: String(path.dropFirst("/thumb/".count))),
                   let jpeg = show.thumbnails[id].flatMap(Self.jpeg) else { return .text(404, "Not found") }
-            return Response(type: "image/jpeg", body: jpeg)
+            return HTTPResponse(type: "image/jpeg", body: jpeg)
         default:
             return .text(404, "Not found")
         }
@@ -434,7 +434,7 @@ final class RemoteServer: ObservableObject {
     }
 }
 
-private struct Request {
+struct HTTPRequest {
     let method: String
     let path: String
     let query: [String: String]
@@ -467,21 +467,21 @@ private struct Request {
     }
 }
 
-private struct Response {
+struct HTTPResponse {
     var status = 200
     let type: String
     let body: Data
 
-    static func text(_ status: Int, _ message: String) -> Response {
-        Response(status: status, type: "text/plain; charset=utf-8", body: Data(message.utf8))
+    static func text(_ status: Int, _ message: String) -> HTTPResponse {
+        HTTPResponse(status: status, type: "text/plain; charset=utf-8", body: Data(message.utf8))
     }
 
-    static func json(_ body: Data) -> Response {
-        Response(type: "application/json", body: body)
+    static func json(_ body: Data) -> HTTPResponse {
+        HTTPResponse(type: "application/json", body: body)
     }
 
     var data: Data {
-        let reason = [200: "OK", 403: "Forbidden", 404: "Not Found"][status] ?? "Error"
+        let reason = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large"][status] ?? "Error"
         let head = "HTTP/1.1 \(status) \(reason)\r\n"
             + "Content-Type: \(type)\r\n"
             + "Content-Length: \(body.count)\r\n"

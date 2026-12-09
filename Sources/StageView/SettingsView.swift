@@ -23,7 +23,7 @@ struct SettingsView: View {
             SettingsPage(tab: .recording) { RecordingSettings() }
                 .tabItem { Label("Recording", systemImage: "record.circle") }
                 .tag(ShowController.SettingsTab.recording)
-            SettingsPage(tab: .remote) { RemotePanel(remote: show.remote) }
+            SettingsPage(tab: .remote) { RemotePanel(remote: show.remote, agents: show.agents) }
                 .tabItem { Label("Remote", systemImage: "iphone") }
                 .tag(ShowController.SettingsTab.remote)
             PodGlueSettings()

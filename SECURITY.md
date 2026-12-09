@@ -21,6 +21,7 @@ Security fixes go into the latest release. Please update to the [newest version]
 Areas we especially care about:
 
 - **The phone remote** (`RemoteServer.swift`): an HTTP server on the local network, protected by a per-install access key. Anything that lets someone on the same network control StageView without the key, read the key, or reach files is in scope.
+- **The AI agent server and its MCP helper** (`AgentServer.swift`, `Sources/stageview-mcp`): a loopback-only (127.0.0.1) HTTP endpoint, off by default, protected by a separate agent key in StageView's preferences. Anything that lets another machine, a web page, or a call without the key reach it, or lets an agent delete or read files through it, is in scope.
 - **PodGlue sign-in and uploads** (`PodGlueAuth.swift`, `PodGlueUpload.swift`): OAuth with PKCE, tokens in the Keychain.
 - **Files StageView opens:** scripts, slides (PDF, Keynote, PowerPoint) and media.
 

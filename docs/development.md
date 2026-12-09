@@ -6,7 +6,9 @@ Notes for building, testing and releasing StageView. For what the app does, see 
 
 | Path | What's there |
 |---|---|
-| `Sources/StageView/` | The app: SwiftUI views and `ObservableObject` controllers (camera, recorder, prompter, remote, finishing, PodGlue client) |
+| `Sources/StageView/` | The app: SwiftUI views and `ObservableObject` controllers (camera, recorder, prompter, remote, finishing, PodGlue client, agent server) |
+| `Sources/StageViewAgent/` | Shared by the app and the MCP helper: the agent tool catalog, JSON-RPC handling, fuzzy matching and the loopback link |
+| `Sources/stageview-mcp/` | The MCP helper (`StageView.app/Contents/MacOS/stageview-mcp`): MCP over stdio, forwarded to StageView |
 | `Tests/StageViewTests/` | XCTest suite. Hardware-free: camera formats, looks, framing, signal health and the PodGlue client are tested as plain values or against `MockHTTP` |
 | `App/` | `Info.plist`, entitlements and the app icon |
 | `build.sh` | Builds a universal `build/StageView.app` with the Command Line Tools only |
@@ -22,6 +24,8 @@ swift build     # debug build, should finish with no warnings
 swift test      # the test suite
 ./build.sh      # universal (arm64 + x86_64) build/StageView.app and build/StageView.zip
 ```
+
+`build.sh` also builds the MCP helper and puts it in `StageView.app/Contents/MacOS/stageview-mcp`, signed before the app (nested code). The Xcode project builds the app only.
 
 ### Signing
 
@@ -169,3 +173,22 @@ so it can be shared the same way.
 ## PodGlue
 
 The optional PodGlue client lives in `PodGlue*.swift`. It signs in with OAuth 2.0 authorization code + PKCE through the `stageview://oauth/callback` URL scheme, using the public client id in `Info.plist` (`PodGlueClientID`; it is not a secret). Tokens go in the Keychain. If the client id is empty, everything PodGlue stays hidden. Tests use `MockHTTP` and never reach the network.
+
+## AI agents (MCP)
+
+**Settings → Remote → Allow AI agents (MCP)** (off by default) lets MCP clients on this Mac run StageView. Setup is in the [README](../README.md#let-ai-agents-run-your-studio-mcp).
+
+How it fits together:
+
+- **`stageview-mcp`** is a small helper in the app bundle that an MCP client starts as a stdio server. It speaks JSON-RPC 2.0, one message per line: the `initialize` handshake (protocol versions 2024-11-05 to 2025-11-25), the stateless 2026-07-28 requests (`server/discover`, version and client capabilities in each request's `_meta`), `ping`, `tools/list`, `tools/call`, `resources/list` and `resources/read` (`stageview://status`). It lists the tools itself, so a client sees them even before StageView is open, and checks each call's arguments against the tool's schema before forwarding it.
+- **StageView** listens for the helper on `127.0.0.1:8687` only (`AgentServer`), and only while the setting is on, whether or not the phone remote is on. Each call is `POST /mcp/call` with `{"tool": ..., "arguments": {...}}` and the header `X-StageView-Agent-Key`. Requests with an `Origin` header (web pages) are refused.
+- **The key** is made by StageView (`agentKey` in its preferences, next to `agentsEnabled`) and read by the helper, which runs as the same user. It isn't the phone remote's key and never appears in a client's config. For development, `STAGEVIEW_MCP_PORT` and `STAGEVIEW_MCP_KEY` override the port and key, and `--launch` (or `STAGEVIEW_MCP_LAUNCH=1`) opens StageView when it isn't running.
+- **Tools** are defined once, in `AgentCatalog` (`Sources/StageViewAgent`). `AgentToolRunner` carries them out through `StudioControl`, which `LiveStudio` implements with the same controller methods the buttons, menus and remote use. Nothing deletes files; `send_take_to_podglue` needs `confirm: true`.
+
+Try the helper by hand with StageView running and the setting on:
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status"}}' \
+  | build/StageView.app/Contents/MacOS/stageview-mcp
+```
