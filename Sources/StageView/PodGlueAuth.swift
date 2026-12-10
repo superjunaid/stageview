@@ -111,12 +111,20 @@ final class KeychainTokenStore: PodGlueTokenStore {
     func save(_ tokens: PodGlueTokens) {
         guard let data = try? Self.encoder.encode(tokens) else { return }
         let update = [kSecValueData as String: data] as CFDictionary
-        if SecItemUpdate(query as CFDictionary, update) == errSecItemNotFound {
-            var add = query
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            add[kSecAttrLabel as String] = "StageView: PodGlue sign-in"
-            SecItemAdd(add as CFDictionary, nil)
+        let updated = SecItemUpdate(query as CFDictionary, update)
+        if updated == errSecSuccess { return }
+        // Any failure other than "not there yet" (an item another build of StageView wrote, a
+        // changed access rule) would leave the old refresh token in the Keychain. PodGlue rotates
+        // refresh tokens, so that old one stops working and the next refresh, about an hour on,
+        // signs you out (POD-2211). Replace the item instead of keeping a stale token.
+        if updated != errSecItemNotFound { SecItemDelete(query as CFDictionary) }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrLabel as String] = "StageView: PodGlue sign-in"
+        let added = SecItemAdd(add as CFDictionary, nil)
+        if added != errSecSuccess {
+            NSLog("StageView: couldn't save the PodGlue sign-in to the Keychain (update %d, add %d)", updated, added)
         }
     }
 

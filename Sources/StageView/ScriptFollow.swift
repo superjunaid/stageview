@@ -275,13 +275,17 @@ struct PrompterScript {
 
         // Nothing new said: the heard words are the ones just read, sent again (the recognizer
         // repeats itself during pauses and when it revises a phrase). Matching them further on
-        // would jump to wherever the same phrase comes up again.
+        // would jump to wherever the same phrase comes up again. Unless what lines up ahead is
+        // clearly better evidence than the echo: a new sentence that resembles the one just read
+        // (one word different) matches the unread text exactly, which beats matching the old text.
+        var behind = 0
+        var stale = false
         if first > 0 {
-            var behind = 0
-            for back in 0..<min(tail.count, first) where Self.wordsMatch(tail[tail.count - 1 - back], words[first - 1 - back]) {
+            let compared = min(tail.count, first)
+            for back in 0..<compared where Self.wordsMatch(tail[tail.count - 1 - back], words[first - 1 - back]) {
                 behind += 1
             }
-            if behind >= min(tail.count, first) - 1, behind >= 2 { return (cursor, false) }
+            stale = behind >= compared - 1 && behind >= 2
         }
 
         var bestEnd = -1
@@ -322,7 +326,7 @@ struct PrompterScript {
                 }
             }
         }
-        guard bestEnd >= 0 else { return (cursor, false) }
+        guard bestEnd >= 0, !(stale && bestScore <= behind) else { return (cursor, false) }
         return (positions[bestEnd - 1] + 1, true)
     }
 }
