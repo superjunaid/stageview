@@ -43,7 +43,7 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 ### Set and screens
 
 - **Three modes:** **Record** (scripts, prompter, camera), **Present** (slides with notes) and **Backdrop** (backgrounds, Go Live, Blackout). Each mode shows only its own library and controls.
-- **TV backdrop on a second screen:** full-screen, borderless output on the display you pick, with crossfades between images and videos, Fit or Fill, background blur and instant Blackout.
+- **TV backdrop on a second screen:** full-screen, borderless output on the display you pick, with crossfades between images and videos, Fit or Fill, background blur, background brightness (dim a TV that's brighter than you on camera) and instant Blackout.
 - **Preview and Live:** see what's selected next to what is on the TV. Nothing changes until you go live.
 - **Display mirroring:** one click puts your main screen on the prompter monitor (to see a Zoom call in the glass) and one click brings the prompter back. Only the prompter display changes.
 - **Menu bar mode:** close the control window and StageView keeps running in the menu bar, with the backdrop still on the TV, so you can switch backgrounds, change slides or start recording while another app is in front.

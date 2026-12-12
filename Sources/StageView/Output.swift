@@ -13,7 +13,8 @@ struct OutputView: View {
                     image: show.liveImage,
                     player: show.player,
                     fill: show.fill,
-                    blur: show.backgroundBlur)
+                    blur: show.backgroundBlur,
+                    brightness: show.backgroundBrightness)
             .overlay {
                 BackdropWebOverlays(overlays: show.webOverlays, order: .belowLowerThird, onScreen: onScreen, blackout: show.blackout)
             }
@@ -42,6 +43,8 @@ struct MediaCanvas: View {
     let fill: Bool
     /// 0–1. Scaled to the frame's height, so a small preview blurs as much as the TV does.
     var blur: Double = 0
+    /// 0.2–1. Images are dimmed here; live video is dimmed frame by frame in the video composition.
+    var brightness: Double = 1
 
     var body: some View {
         Color.black
@@ -69,6 +72,7 @@ struct MediaCanvas: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: fill ? .fill : .fit)
                     .blur(radius: blurRadius, opaque: true)
+                    .overlay { Color.black.opacity(1 - BackdropDimming.clamp(brightness)) }
             }
         case .video:
             // Live video is blurred frame by frame in ShowController's video composition.

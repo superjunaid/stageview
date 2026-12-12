@@ -63,6 +63,20 @@ final class ShowController: ObservableObject {
             videoBlur.amount = backgroundBlur
         }
     }
+    /// Dims the background on the TV, 0.2–1 (1 = as is). For when the TV is brighter than the
+    /// presenter on camera. Applied to images, videos and the green-screen background alike.
+    @Published var backgroundBrightness: Double = {
+        let stored = UserDefaults.standard.object(forKey: "backgroundBrightness") as? Double ?? 1
+        return BackdropDimming.clamp(stored)
+    }() {
+        didSet {
+            let clamped = BackdropDimming.clamp(backgroundBrightness)
+            if clamped != backgroundBrightness { backgroundBrightness = clamped; return }
+            UserDefaults.standard.set(backgroundBrightness, forKey: "backgroundBrightness")
+            videoBlur.brightness = backgroundBrightness
+            updateCameraBackground()
+        }
+    }
     /// Shared with the video compositor, which runs off the main thread.
     private let videoBlur = VideoBlur()
     @Published var loopVideo = true
@@ -552,6 +566,7 @@ final class ShowController: ObservableObject {
             liveImage = nil
             liveVideoOutput = nil
             videoBlur.amount = backgroundBlur
+            videoBlur.brightness = backgroundBrightness
             let playerItem = videoBlur.playerItem(for: item.url)
             // The same frames, for the green screen behind the person on camera.
             let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
@@ -581,6 +596,8 @@ final class ShowController: ObservableObject {
                 let radius = backgroundBlur * 0.04 * image.extent.height
                 image = image.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: image.extent)
             }
+            // Dimmed like the backdrop itself when Background brightness is below 100%.
+            image = BackdropDimming.apply(image, brightness: backgroundBrightness)
             replacer.setBackground(image: image, video: nil)
         } else {
             replacer.setBackground(image: nil, video: nil)
@@ -895,10 +912,16 @@ final class ShowController: ObservableObject {
 final class VideoBlur: @unchecked Sendable {
     private let lock = NSLock()
     private var _amount = 0.0
+    private var _brightness = 1.0
 
     var amount: Double {
         get { lock.withLock { _amount } }
         set { lock.withLock { _amount = newValue } }
+    }
+    /// 0.2–1, see ShowController.backgroundBrightness.
+    var brightness: Double {
+        get { lock.withLock { _brightness } }
+        set { lock.withLock { _brightness = newValue } }
     }
 
     func playerItem(for url: URL) -> AVPlayerItem {
@@ -907,14 +930,33 @@ final class VideoBlur: @unchecked Sendable {
         item.videoComposition = AVMutableVideoComposition(asset: asset) { [self] request in
             let source = request.sourceImage
             let radius = amount * 0.04 * source.extent.height
-            guard radius >= 0.5 else {
-                request.finish(with: source, context: nil)
-                return
+            var image = source
+            if radius >= 0.5 {
+                // Clamping first keeps the edges from fading to black.
+                image = source.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: source.extent)
             }
-            // Clamping first keeps the edges from fading to black.
-            let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: source.extent)
-            request.finish(with: blurred, context: nil)
+            request.finish(with: BackdropDimming.apply(image, brightness: brightness), context: nil)
         }
         return item
+    }
+}
+
+/// Background brightness for the backdrop: a plain multiply of the colours, so dark areas stay
+/// black and nothing shifts hue. 1 leaves the picture untouched.
+enum BackdropDimming {
+    static let range: ClosedRange<Double> = 0.2...1
+
+    static func clamp(_ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
+
+    static func apply(_ image: CIImage, brightness: Double) -> CIImage {
+        let b = CGFloat(clamp(brightness))
+        guard b < 0.999 else { return image }
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: b, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: b, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        ])
     }
 }

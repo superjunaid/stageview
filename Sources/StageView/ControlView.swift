@@ -926,6 +926,10 @@ struct ScreenSettings: View {
                     PercentSlider(value: $show.backgroundBlur, range: 0...1)
                         .help("Softens the background on the backdrop, like a wider aperture. Lower thirds stay sharp.")
                 }
+                SettingsRow("Background brightness") {
+                    PercentSlider(value: $show.backgroundBrightness, range: BackdropDimming.range)
+                        .help("Dims the background on the backdrop when the TV is brighter than you on camera. Lower thirds and overlays stay at full brightness.")
+                }
                 Toggle("Hide the mouse pointer on the backdrop screen", isOn: $show.hideCursor)
                 SettingsFooter("None turns the backdrop off and frees the screen (also Show → Turn Backdrop Off, ⇧⌘O). During a show, Blackout (B) blanks it and Clear (⌘⌫) takes the background off.")
             }
