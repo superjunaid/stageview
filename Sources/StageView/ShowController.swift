@@ -190,6 +190,10 @@ final class ShowController: ObservableObject {
         }
 
         /// The two views the left monitor offers in this mode; the first is the default.
+        /// Record and Present record from the camera, so it stays on in those modes even while the
+        /// Script or Slides tab is showing instead of the camera preview.
+        var keepsCameraOn: Bool { self != .backdrop }
+
         var monitorModes: [MonitorMode] {
             switch self {
             case .record: [.script, .program]

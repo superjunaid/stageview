@@ -180,6 +180,59 @@ final class LiveStudio: StudioControl {
         }
     }
 
+    func takeCovers() throws -> [TakeCoverListing] {
+        let scripts = try requireScripts()
+        let formatter = ISO8601DateFormatter()
+        return scripts.takeLog.flatMap { scriptID, takes in
+            takes.filter(\.best).map { take in
+                TakeCoverListing(script: scripts.fileTitle(for: scriptID), take: take.file.lastPathComponent,
+                                 recorded: formatter.string(from: take.recorded), cover: take.cover?.file?.path,
+                                 time: take.cover?.time, score: take.cover?.score, source: take.cover?.source.rawValue,
+                                 sourceFile: take.cover?.sourceFile.lastPathComponent, note: take.cover?.note)
+            }
+        }
+        .sorted { $0.recorded > $1.recorded }
+    }
+
+    func takeTrailers() throws -> [TakeTrailerListing] {
+        let scripts = try requireScripts()
+        let formatter = ISO8601DateFormatter()
+        return scripts.takeLog.flatMap { scriptID, takes in
+            takes.compactMap { take -> TakeTrailerListing? in
+                guard let plan = take.trailer else { return nil }
+                return TakeTrailerListing(
+                    script: scripts.fileTitle(for: scriptID), take: take.file.lastPathComponent,
+                    recorded: formatter.string(from: take.recorded), title: plan.title, titleFromModel: plan.titleFromModel,
+                    length: plan.length.rawValue, total: plan.total, endCardText: plan.endCardText,
+                    music: plan.music?.lastPathComponent, warnings: plan.warnings,
+                    made: (plan.made ?? []).filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent),
+                    bites: plan.bites.map {
+                        .init(role: $0.role.rawValue, start: $0.start, end: $0.end, text: $0.text, alternatives: $0.alternatives.count)
+                    })
+            }
+        }
+        .sorted { $0.recorded > $1.recorded }
+    }
+
+    func takeCleanups() throws -> [TakeCleanupListing] {
+        let scripts = try requireScripts()
+        let formatter = ISO8601DateFormatter()
+        return scripts.takeLog.flatMap { scriptID, takes in
+            takes.compactMap { take -> TakeCleanupListing? in
+                guard let plan = take.cleanup else { return nil }
+                return TakeCleanupListing(
+                    script: scripts.fileTitle(for: scriptID), take: take.file.lastPathComponent,
+                    recorded: formatter.string(from: take.recorded), summary: plan.summary, reviewed: plan.reviewed,
+                    automatic: plan.automatic, finishedCuts: take.finished == nil ? nil : plan.finishedCuts, note: plan.note,
+                    cuts: plan.cuts.map {
+                        .init(start: $0.start, end: $0.end, kind: $0.kind.rawValue, reason: $0.reason,
+                              confidence: $0.confidence, removed: $0.removed, cut: $0.apply)
+                    })
+            }
+        }
+        .sorted { $0.recorded > $1.recorded }
+    }
+
     func loadScript(id: String) throws {
         let scripts = try requireScripts()
         if camera?.isRecording == true { throw StudioRefusal("Stop the recording before changing the script.") }

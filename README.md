@@ -17,7 +17,7 @@
   <a href="#run-from-source">Run from source</a>
 </p>
 
-<!-- screenshot: control window in Record mode, with the camera preview, script list and the Record button (suggested file: assets/stageview-control.png) -->
+<p align="center"><img src="assets/stageview-control.png" width="800" alt="The control window in Record mode: a list of scripts on the left, the open script in the prompter view, and the Voice, Rehearse and Record controls underneath."></p>
 
 ---
 
@@ -32,7 +32,7 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 1. **Pick your screens.** Choose which display is the TV or projector behind you and which one sits under the prompter glass. Your control window stays on your main screen.
 2. **Load a script.** Write one in the Scripts tab, point StageView at a folder of `.md` or `.txt` files, open a deck (PDF, Keynote or PowerPoint), or pull an episode script from PodGlue.
 3. **Record.** Press Record. After a 3-second countdown the prompter follows your voice as you read, and the take is named after the script.
-4. **Finish or send.** Star the best take. StageView trims the dead air, sets the loudness, writes captions and makes a vertical version. Or send the take to PodGlue for a full edit.
+4. **Finish or send.** Star the best take and clean up the mistakes (lines read twice, false starts, long pauses). StageView trims the dead air, sets the loudness, writes captions and makes a vertical version. Or send the take to PodGlue for a full edit.
 
 <!-- screenshot: prompter screen following the voice mid-sentence, with REC timer and self-view (suggested file: assets/stageview-prompter.png) -->
 
@@ -60,7 +60,7 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 - **Show or hide the prompter from any app** with ⌃⌘P.
 - **Scripts library:** write and edit scripts in the app, keep a list of takes per script, and star the best one.
 
-<!-- screenshot: Present mode, prompter showing current slide, speaker notes and next slide (suggested file: assets/stageview-slides.png) -->
+<p align="center"><img src="assets/stageview-slides.png" width="800" alt="Present mode: slide thumbnails on the left, the current slide with its speaker notes in large text, and the next slide."></p>
 
 ### Recording and signal
 
@@ -90,8 +90,12 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 
 ### Finishing
 
-- **Ready-to-post file:** starring a best take makes `~/Movies/StageView/Finished/<script title>.mp4`. It trims the dead air before the first word and after the last, cleans up the voice, sets loudness to -14 LUFS (or -16 for podcasts) and writes captions and a transcript. The original take is kept.
+- **Ready-to-post file:** press Finish (the wand) on a take to make `~/Movies/StageView/Finished/<script title>.mp4`. Starring a best take marks it and makes its cover; turn on "Finish a take as soon as I star it" to finish straight away. It trims the dead air before the first word and after the last, cleans up the voice, sets loudness to -14 LUFS (or -16 for podcasts) and writes captions and a transcript. The original take is kept.
+- **Clean Up (mistakes out before Finishing):** press Clean Up (the scissors) on a take read from a script. StageView listens to the take, lines it up with the script and proposes cuts: a line you read again (it keeps your last full read), a false start, an aside that isn't in the script ("hold on, let me redo that") and pauses longer than 1.2 s (shortened to 0.5 s). Each cut shows the words it removes in context, with Before and After buttons to hear the join, and a tick box to keep or undo it. Ad-libs without words like "sorry" or "again" are listed but left in unless you tick them, and a take that's mostly off-script gets no cuts. **Finish with these cuts** makes the finished file from what's kept (one encode, a short crossfade at each join), so the trim, loudness, captions, vertical version and cover all follow the edit. The cuts are saved with the take: Finish (the wand) uses them afterwards and says so, and you can open Clean Up again to change them.
+- **Star, Clean Up, Finish:** with "Finish a take as soon as I star it" off (the default), starring makes the cover, then you clean up and finish. With it on, starring runs Clean Up and finishes with every cut it's sure of, and the take shows "Finished with N cuts, review" so you can look them over and undo any.
+- **Trailer:** press Trailer (the film icon) on a take with a transcript, or Make a Trailer in the Recording saved bar's menu. StageView picks the moments on this Mac, from what Clean Up keeps: a hook, one to three points, a payoff and maybe a close, whole sentences of 3 to 10 s, about 30 s in all (or 45 s). No AI model picks anything; Apple's on-device model only suggests a title, and the script's title is used when it can't. Play each bite or the whole trailer, reorder, swap a bite for another moment, remove one, change the title and the end card's line, and choose a music file to play quietly under it (or none). **Make Trailer** writes `<script title> (Trailer).mp4` and `<script title> (Trailer, Vertical).mp4` to the Finished folder, with captions, an end card and -14 LUFS sound, in the background, never while recording. Takes with under about 25 s of whole sentences are too short for a trailer.
 - **Vertical 9:16:** a full-height version centred on your face, with captions a few words at a time.
+- **Cover still:** every starred take also gets `<script title> (Cover).jpg` next to the finished file: a frame where you're facing the camera, sharp, eyes open and not mid-word, picked on this Mac with Apple's Vision. With someone else in the picture it follows you (the face nearest the middle), not them. It comes from the ISO camera file or clean copy when the take has one, so there's no look or graphics on it, and otherwise from the recording itself.
 - **Finish All Best Takes:** finishes the first one, waits for you to check it, then does the rest.
 
 ### Remote and Stream Deck
@@ -138,7 +142,7 @@ Things to ask:
 - "Black out the backdrop and turn the VOCA overlay off."
 - "Load the PodGlue episode about microphones, then after the take, send it to PodGlue."
 
-The tools: `get_status`, `set_mode`, `start_recording`, `stop_recording`, `pause_recording`, `resume_recording`, `continue_last_take`, `star_best_take`, `list_scripts`, `load_script`, `rehearse`, `restart_script`, `show_prompter`, `hide_prompter`, `set_prompter_click_through`, `list_backgrounds`, `go_live`, `next_background`, `previous_background`, `blackout`, `clear_backdrop`, `next_slide`, `previous_slide`, `set_look`, `show_lower_third`, `hide_lower_third`, `set_overlay`, `set_all_overlays`, `list_episodes`, `load_episode_script` and `send_take_to_podglue`. None of them deletes anything, and `send_take_to_podglue` only sends once the agent passes `confirm: true` (it's told to ask you first).
+The tools: `get_status`, `set_mode`, `start_recording`, `stop_recording`, `pause_recording`, `resume_recording`, `continue_last_take`, `star_best_take`, `get_take_cover`, `get_take_cleanup`, `get_take_trailer_plan`, `list_scripts`, `load_script`, `rehearse`, `restart_script`, `show_prompter`, `hide_prompter`, `set_prompter_click_through`, `list_backgrounds`, `go_live`, `next_background`, `previous_background`, `blackout`, `clear_backdrop`, `next_slide`, `previous_slide`, `set_look`, `show_lower_third`, `hide_lower_third`, `set_overlay`, `set_all_overlays`, `list_episodes`, `load_episode_script` and `send_take_to_podglue`. None of them deletes anything, and `send_take_to_podglue` only sends once the agent passes `confirm: true` (it's told to ask you first).
 
 ### PodGlue (optional)
 

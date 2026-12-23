@@ -36,6 +36,37 @@ final class FakeStudio: StudioControl {
     func setRecordingPaused(_ paused: Bool) throws { try act("setRecordingPaused(\(paused))") }
     func continueLastTake() throws { try act("continueLastTake") }
     func starBestTake() throws { try act("starBestTake") }
+    var coverList = [
+        TakeCoverListing(script: "Lesson 1: Lighting", take: "Lesson 1 2026-01-02 at 10.00.00.mov", recorded: "2026-01-02T10:00:00Z",
+                         cover: "/Finished/Lesson 1 - Lighting (Cover).jpg", time: 12.4, score: 0.81, source: "isoCamera",
+                         sourceFile: "Lesson 1 2026-01-02 at 10.00.00 ISO Camera.mov", note: "From the ISO camera."),
+        TakeCoverListing(script: "Welcome", take: "Welcome 2026-01-01 at 09.00.00.mov", recorded: "2026-01-01T09:00:00Z",
+                         cover: nil, time: nil, score: nil, source: "program",
+                         sourceFile: "Welcome 2026-01-01 at 09.00.00.mov", note: "No cover: No face of the presenter was found in the take."),
+    ]
+    func takeCovers() throws -> [TakeCoverListing] { coverList }
+    var cleanupList = [
+        TakeCleanupListing(script: "Lesson 1: Lighting", take: "Lesson 1 2026-01-02 at 10.00.00.mov", recorded: "2026-01-02T10:00:00Z",
+                           summary: "Found 1 mistake, 4.2 s shorter", reviewed: false, automatic: true, finishedCuts: 1,
+                           note: nil, cuts: [
+                               .init(start: 65.2, end: 69.4, kind: "retake", reason: "Repeated line: kept your second read",
+                                     confidence: 0.9, removed: "Light comes from the window", cut: true),
+                               .init(start: 80, end: 82.5, kind: "offScript", reason: "Not in the script",
+                                     confidence: 0.45, removed: "that's right", cut: false),
+                           ]),
+    ]
+    func takeCleanups() throws -> [TakeCleanupListing] { cleanupList }
+    var trailerList = [
+        TakeTrailerListing(script: "Lesson 1: Lighting", take: "Lesson 1 2026-01-02 at 10.00.00.mov", recorded: "2026-01-02T10:00:00Z",
+                           title: "Light Before Gear", titleFromModel: true, length: 30, total: 29.4, endCardText: "",
+                           music: nil, warnings: [], made: [], bites: [
+                               .init(role: "hook", start: 12.5, end: 17.9, text: "Most people buy gear before they learn light.",
+                                     alternatives: 2),
+                               .init(role: "point", start: 65, end: 73.2, text: "A window does more than any lamp you can buy.",
+                                     alternatives: 0),
+                           ]),
+    ]
+    func takeTrailers() throws -> [TakeTrailerListing] { trailerList }
     func scripts() throws -> [ScriptListing] { scriptList }
     func loadScript(id: String) throws { try act("loadScript(\(id))") }
     func rehearse(_ running: Bool) throws { try act("rehearse(\(running))") }
@@ -179,6 +210,57 @@ final class AgentToolRunnerTests: XCTestCase {
         let backgrounds = await run("list_backgrounds")
         XCTAssertEqual(backgrounds.data?["backgrounds"]?.arrayValue?.count, 3)
         XCTAssertTrue(studio.calls.isEmpty)
+    }
+
+    func testTakeCover() async {
+        let latest = await run("get_take_cover")
+        XCTAssertTrue(latest.ok, latest.text)
+        XCTAssertTrue(latest.text.contains("(Cover).jpg") && latest.text.contains("12.40 s"), latest.text)
+        XCTAssertEqual(latest.data?["source"], "isoCamera")
+        XCTAssertEqual(latest.data?["score"], .double(0.81))
+
+        let named = await run("get_take_cover", ["take": "welcome"])
+        XCTAssertTrue(named.ok, named.text)
+        XCTAssertTrue(named.text.contains("no cover") && named.text.contains("No face"), named.text)
+        XCTAssertTrue(studio.calls.isEmpty, "get_take_cover changes nothing")
+
+        studio.coverList = []
+        let none = await run("get_take_cover")
+        XCTAssertFalse(none.ok)
+    }
+
+    func testTakeCleanup() async {
+        let latest = await run("get_take_cleanup")
+        XCTAssertTrue(latest.ok, latest.text)
+        XCTAssertTrue(latest.text.contains("finished with 1 cut"), latest.text)
+        XCTAssertTrue(latest.text.contains("1:05 retake (4.2 s, cut): \"Light comes from the window\""), latest.text)
+        XCTAssertTrue(latest.text.contains("(2.5 s, kept)"), latest.text)
+        XCTAssertEqual(latest.data?["cuts"]?.arrayValue?.count, 2)
+        let named = await run("get_take_cleanup", ["take": "lighting"])
+        XCTAssertTrue(named.ok, named.text)
+        XCTAssertTrue(studio.calls.isEmpty, "get_take_cleanup changes nothing")
+
+        studio.cleanupList = []
+        let none = await run("get_take_cleanup")
+        XCTAssertFalse(none.ok)
+        XCTAssertTrue(none.text.contains("No take has been cleaned up yet"), none.text)
+    }
+
+    func testTakeTrailerPlan() async {
+        let latest = await run("get_take_trailer_plan")
+        XCTAssertTrue(latest.ok, latest.text)
+        XCTAssertTrue(latest.text.contains("\"Light Before Gear\" (title from the on-device model), 2 bites, 29.4 s of a 30 s trailer"), latest.text)
+        XCTAssertTrue(latest.text.contains("hook 0:12 (5.4 s): \"Most people buy gear before they learn light.\" [2 other moments]"), latest.text)
+        XCTAssertTrue(latest.text.contains("Not made yet."), latest.text)
+        XCTAssertEqual(latest.data?["bites"]?.arrayValue?.count, 2)
+        let named = await run("get_take_trailer_plan", ["take": "lighting"])
+        XCTAssertTrue(named.ok, named.text)
+        XCTAssertTrue(studio.calls.isEmpty, "get_take_trailer_plan changes nothing")
+
+        studio.trailerList = []
+        let none = await run("get_take_trailer_plan")
+        XCTAssertFalse(none.ok)
+        XCTAssertTrue(none.text.contains("No take has a trailer yet"), none.text)
     }
 
     func testSendTakeRefusesWithoutConfirm() async {

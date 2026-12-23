@@ -43,19 +43,20 @@ enum Transcription {
         return textURL
     }
 
-    /// What was said in an audio file and when.
-    static func segments(ofAudio audioURL: URL) async throws -> [Segment] {
+    /// What was said in an audio file and when. `language` ("ar") is the script's, when it isn't
+    /// the Mac's own; nil listens in the Mac's language.
+    static func segments(ofAudio audioURL: URL, language: String? = nil) async throws -> [Segment] {
         guard #available(macOS 26, *) else { throw Failure("Transcription needs macOS 26 or later.") }
-        return try await recognize(audioURL)
+        return try await recognize(audioURL, language: language)
     }
 
     /// What was said in a recording and when, from its audio.
-    static func segments(of movie: URL) async throws -> [Segment] {
+    static func segments(of movie: URL, language: String? = nil) async throws -> [Segment] {
         guard #available(macOS 26, *) else { throw Failure("Transcription needs macOS 26 or later.") }
         let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: audioURL) }
         try await exportAudio(from: movie, to: audioURL)
-        return try await recognize(audioURL)
+        return try await recognize(audioURL, language: language)
     }
 
     private static func exportAudio(from movie: URL, to audioURL: URL) async throws {
@@ -75,38 +76,44 @@ enum Transcription {
     }
 
     @available(macOS 26, *)
-    private static func recognize(_ audioURL: URL) async throws -> [Segment] {
-        let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) ?? Locale(identifier: "en-US")
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
-                                            attributeOptions: [.audioTimeRange])
+    private static func recognize(_ audioURL: URL, language: String? = nil) async throws -> [Segment] {
+        // Like voice following: the transcription model for English and most languages, and the
+        // dictation model for a script in a language it doesn't have (Arabic).
+        let module: any SpeechModule
+        let collector: Task<[Segment], Error>
+        if let language, await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) == nil {
+            guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else {
+                throw Failure("This Mac's speech recognition doesn't have the script's language.")
+            }
+            let dictation = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [],
+                                                 reportingOptions: [], attributeOptions: [.audioTimeRange])
+            module = dictation
+            collector = Task {
+                var segments: [Segment] = []
+                for try await result in dictation.results {
+                    if let segment = segment(result.text, range: result.range) { segments.append(segment) }
+                }
+                return segments
+            }
+        } else {
+            let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language.map { Locale(identifier: $0) } ?? .current)
+                ?? Locale(identifier: "en-US")
+            let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+                                                attributeOptions: [.audioTimeRange])
+            module = transcriber
+            collector = Task {
+                var segments: [Segment] = []
+                for try await result in transcriber.results {
+                    if let segment = segment(result.text, range: result.range) { segments.append(segment) }
+                }
+                return segments
+            }
+        }
         // The speech model downloads once (it's shared with other apps), then works offline.
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await request.downloadAndInstall()
         }
-
-        let collector = Task {
-            var segments: [Segment] = []
-            for try await result in transcriber.results {
-                let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                var words: [Word] = []
-                for run in result.text.runs {
-                    guard let range = run.audioTimeRange else { continue }
-                    let token = String(result.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !token.isEmpty else { continue }
-                    // Punctuation on its own rides with the word before it.
-                    if let last = words.last, PrompterScript.normalize(token).isEmpty {
-                        words[words.count - 1] = Word(start: last.start, end: max(last.end, range.end.seconds), text: last.text + token)
-                    } else {
-                        words.append(Word(start: range.start.seconds, end: range.end.seconds, text: token))
-                    }
-                }
-                segments.append(Segment(start: result.range.start.seconds, end: result.range.end.seconds,
-                                        text: text, words: words))
-            }
-            return segments
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let analyzer = SpeechAnalyzer(modules: [module])
         let file = try AVAudioFile(forReading: audioURL)
         if let end = try await analyzer.analyzeSequence(from: file) {
             try await analyzer.finalizeAndFinish(through: end)
@@ -114,6 +121,26 @@ enum Transcription {
             await analyzer.cancelAndFinishNow()
         }
         return try await collector.value
+    }
+
+    /// One recognized phrase, with its words' timings.
+    @available(macOS 26, *)
+    private static func segment(_ attributed: AttributedString, range: CMTimeRange) -> Segment? {
+        let text = String(attributed.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        var words: [Word] = []
+        for run in attributed.runs {
+            guard let timeRange = run.audioTimeRange else { continue }
+            let token = String(attributed[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { continue }
+            // Punctuation on its own rides with the word before it.
+            if let last = words.last, PrompterScript.normalize(token).isEmpty {
+                words[words.count - 1] = Word(start: last.start, end: max(last.end, timeRange.end.seconds), text: last.text + token)
+            } else {
+                words.append(Word(start: timeRange.start.seconds, end: timeRange.end.seconds, text: token))
+            }
+        }
+        return Segment(start: range.start.seconds, end: range.end.seconds, text: text, words: words)
     }
 
     /// Paragraphs break where the speaker pauses.

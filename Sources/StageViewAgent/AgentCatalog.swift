@@ -72,6 +72,28 @@ public enum AgentCatalog {
              "Star the take just recorded as the script's best take (it gets a \"Best Take\" Finder tag and, with "
                 + "Finish automatically on, a finished version).",
              idempotent: true),
+        tool("get_take_cover", "Get take cover",
+             "The cover still StageView picked for a starred take: its file, the moment in the recording, the "
+                + "score, which recording it came from (ISO camera, clean copy or program) and why, or why there "
+                + "isn't one. Leave take out for the most recent starred take.",
+             properties: ["take": string("The script's title, or the take's file name (or part of either).")],
+             readOnly: true, idempotent: true),
+        tool("get_take_cleanup", "Get take clean-up",
+             "The cuts Clean Up proposed for a take: lines read again, false starts, asides that aren't in the "
+                + "script and long pauses, each with its time, the words it removes, why, and whether it's ticked; "
+                + "and whether the person has looked them over or the take was finished with them. Only reads: "
+                + "nothing is cut or finished. Clean Up runs when the person opens it on a take in StageView, or "
+                + "when a take is starred with Finish automatically on. Leave take out for the most recent one.",
+             properties: ["take": string("The script's title, or the take's file name (or part of either).")],
+             readOnly: true, idempotent: true),
+        tool("get_take_trailer_plan", "Get take trailer plan",
+             "The trailer planned for a take: its bites in order (hook, points, payoff, close), each with its time in "
+                + "the take, length and words, the total length against the 30 s or 45 s it aims for, the title (and "
+                + "whether Apple's on-device model suggested it), the end card line, the music file and the files made. "
+                + "Only reads: nothing is planned, changed or made. A trailer is planned when the person opens Trailer "
+                + "on a take in StageView. Leave take out for the most recent one.",
+             properties: ["take": string("The script's title, or the take's file name (or part of either).")],
+             readOnly: true, idempotent: true),
 
         // Prompter
         tool("list_scripts", "List scripts",

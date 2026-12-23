@@ -20,6 +20,9 @@ struct ControlView: View {
             }
             .padding(16)
             .frame(minWidth: 720)
+            // Record and Present need the camera and microphone whichever monitor tab is showing
+            // (the Script and Slides tabs come first since 0.17, so the preview isn't always on screen).
+            .background { if show.mode.keepsCameraOn { CameraKeepAlive() } }
         }
         .fileImporter(isPresented: $show.importing,
                       allowedContentTypes: [.image, .audiovisualContent, .folder],
@@ -45,6 +48,8 @@ struct ControlView: View {
                 ScreensMenu()
             }
         }
+        .modifier(CleanupSheetHost())
+        .modifier(TrailerSheetHost())
     }
 }
 
@@ -740,6 +745,10 @@ private struct RecordingSavedRow: View {
                     if let last = scripts.lastTake,
                        let take = scripts.takes(for: last.script).first(where: { $0.id == last.take }),
                        take.best || take.finished != nil || scripts.finishing[take.id] != nil {
+                        // Star, then Clean Up, then Finish.
+                        if scripts.canCleanUp(last.script) {
+                            CleanupButton(take: take, scriptID: last.script, titled: true)
+                        }
                         FinishControl(take: take, scriptID: last.script)
                     }
                 }
@@ -759,13 +768,22 @@ private struct RecordingSavedRow: View {
                     }
                     Divider()
                 }
+                if let last = scripts.lastTake,
+                   let take = scripts.takes(for: last.script).first(where: { $0.id == last.take }) {
+                    Button(take.duration < Trailer.minimumSpeech ? "Too short for a trailer" : "Make a Trailer…") {
+                        scripts.openTrailer(take.id, in: last.script)
+                    }
+                        .disabled(camera.joining || take.duration < Trailer.minimumSpeech || !scripts.hasTranscript(take)
+                                  || scripts.trailerMaking[take.id] == .working)
+                    Divider()
+                }
                 Button("Show in Finder") { camera.revealLastRecording() }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Transcript and Finder")
+            .help("Transcript, trailer and Finder")
             Button { camera.savedRecording = nil } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
                 .help("Dismiss")
@@ -1357,5 +1375,18 @@ enum StreamDeckCatalog {
 
     static func url(_ action: String, token: String) -> String {
         "http://127.0.0.1:\(RemoteServer.port)/api/command?k=\(token)&action=\(action)"
+    }
+}
+
+/// Holds the camera (and the microphone, which runs in the same capture session) on while it's
+/// in the view tree, without drawing anything.
+struct CameraKeepAlive: View {
+    @EnvironmentObject var camera: CameraController
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear { camera.activate() }
+            .onDisappear { camera.deactivate() }
     }
 }

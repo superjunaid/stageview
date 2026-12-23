@@ -48,6 +48,82 @@ Play a video file in place of the camera:
 open --env STAGEVIEW_TEST_CAMERA=/path/to/video.mp4 build/StageView.app
 ```
 
+### Checking cover stills on real takes
+
+The cover picker's tests use made-up measurements. To see what it picks on your own recordings
+(nothing is copied into the repository), point the footage test at them:
+
+```sh
+STAGEVIEW_COVER_FILES="/path/take one.mov|/path/take two.mov" STAGEVIEW_COVER_OUT=/tmp/covers \
+  swift test --filter TakeCoverFootageTests
+```
+
+It prints what Vision measured and why the frame won, and writes `<name> (Cover).jpg` to the
+output folder. Add `STAGEVIEW_COVER_FINISH=1` to finish each take first and pick from the part
+that's kept, as starring a take does.
+
+### Checking Clean Up on real takes
+
+Clean Up's planner (`Cleanup.swift`) is tested on made-up transcripts, and its cutting on a generated
+movie. To see what it proposes for one of your own takes (nothing is copied into the repository):
+
+```sh
+STAGEVIEW_CLEANUP_TAKE="/path/take.mov" STAGEVIEW_CLEANUP_SCRIPT="/path/script.md" STAGEVIEW_CLEANUP_OUT=/tmp/cleanup \
+  swift test --filter CleanupFootageTests
+```
+
+It prints each proposed cut with the words around it and keeps the take's words in the output folder
+(so the next run doesn't listen again). Add `STAGEVIEW_CLEANUP_FINISH=1` to finish the take with the
+cuts and print where each join lands in the finished file.
+
+How it works: the transcript's words are lined up with the script's spoken words (headings and `>`
+notes left out, folded like voice following, numbers matched to their words) by a cheapest-path
+alignment that lets the reader go back, skip, misread or ad-lib. Going back over words already read is
+a retake when the new read covers what the earlier try said; the earlier try is cut and the last read
+kept. Words the alignment couldn't place that end by saying again the words just before (or that match
+the start of the line read next) are false starts. Unplaced words between script reads for more than
+1.5 s are asides: ticked when they have words like "sorry", "again" or "let me", listed but unticked
+otherwise. Pauses over 1.2 s between kept words become 0.5 s. Cuts never fall inside a word and leave
+at most a quarter second of silence each side of a join. The plan is kept with the take in takes.json
+(`cleanup`, optional, so older files load) and the take's words in Application Support/StageView/Transcripts.
+
+### Checking trailers on real takes
+
+Trailers (`Trailer.swift` picks and plans, `TrailerTitle.swift` names, `TrailerRender.swift` makes the
+files) are tested on made-up transcripts and a generated movie. To make one from your own take (nothing
+is copied into the repository):
+
+```sh
+STAGEVIEW_TRAILER_TAKE="/path/take.mov" STAGEVIEW_TRAILER_SCRIPT="/path/script.md" STAGEVIEW_TRAILER_OUT=/tmp/trailer \
+  STAGEVIEW_TRAILER_RENDER=1 swift test --filter TrailerFootageTests
+```
+
+It prints the best candidates for each role, the plan's bites with their cut points and alternatives,
+and the title (and whether Apple's on-device model gave it). With `STAGEVIEW_TRAILER_RENDER=1` it writes
+`(Trailer).mp4` and `(Trailer, Vertical).mp4`, prints where each join lands, and transcribes the trailer
+so the joins can be read. `STAGEVIEW_TRAILER_LENGTH=45` plans the longer one, `STAGEVIEW_TRAILER_MUSIC`
+adds a music bed, and leaving out the script uses the whole take.
+
+How it works: no model picks anything. The take's timed words (numbers the transcriber split joined
+again, PodGlue's rule) are cut into whole sentences by their punctuation, only inside the parts Clean Up
+keeps (the reviewed plan, or a new one with its confident cuts); a sentence with a cut in it, or said
+again later, is left out. Runs of one to three sentences lasting 3 to 15 s are candidates, scored on
+plain signals: standing alone (not opening on "and", "so", "but", "well", or "it", "that", "this"
+pointing back), the strength of feeling (NaturalLanguage), words that pull you in and questions to the
+viewer, numbers and names, payoff phrases ("that's why", "the truth is") favoured late in the talk,
+length, and sign-offs ruled out. PodGlue's solo rules build the trailer: the hook, then one to three
+points as they come in the take, a payoff from the second half when there's one, and a close from the
+end only when it lands and fits; roles never go backwards; bites at least 15 s apart; about 30 s within
+15% (45 s grows the points and payoff into the next sentence); optional bites dropped to fit, never
+padded. Up to two alternatives per bite are kept for swapping. Cuts sit in measured quiet (a gap of
+150 ms or more, 100 ms before speech, 150 ms after) or at the word boundary with a 12 ms fade, never
+outside the kept part. Apple's on-device model (macOS 26, Foundation Models) only suggests the title,
+with five seconds to answer; when it's unavailable, doesn't have the language or refuses, the script's
+title is used. The render puts the bites' picture together from the take (no decode), builds the sound
+once (80 Hz high-pass, levelled bites, 12 ms fades, the optional music at -17.5 dBFS ducked 13 dB under
+speech, -14 LUFS with peaks under -1.5 dBTP) and encodes each shape once, with three-word captions that
+never cross a bite and a 2.6 s end card. The plan is kept with the take in takes.json (`trailer`, optional).
+
 ### App icon
 
 Edit `scripts/make-icon.swift` and run:

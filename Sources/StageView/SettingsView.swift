@@ -205,7 +205,8 @@ struct RecordingSettings: View {
             Divider()
 
             SettingsSection("Finishing") {
-                Toggle("Finish best takes automatically", isOn: $scripts.autoFinish)
+                Toggle("Finish a take as soon as I star it", isOn: $scripts.autoFinish)
+                    .help("Off: starring marks the best take and makes its cover; press Clean Up to check the cuts, then Finish (the wand). On: starring cleans up the take with every cut Clean Up is sure of and finishes it straight away; the take then says \u{201C}Finished with N cuts, review\u{201D} so you can look them over and undo any.")
                 SettingsRow("Loudness") {
                     Picker("Loudness", selection: $scripts.loudnessTarget) {
                         Text("-14 LUFS (YouTube and social)").tag(-14.0)
@@ -221,7 +222,7 @@ struct RecordingSettings: View {
                     }
                     .labelsHidden()
                 }
-                SettingsFooter("Trims the silence at both ends, levels your voice and writes captions. The original take is kept.")
+                SettingsFooter("Clean Up finds lines you read again, false starts, asides that aren't in the script and long pauses, so you can check the cuts first. Finishing trims the silence at both ends, levels your voice and writes captions. The original take is kept.")
             }
             .id(SettingsAnchor.finishing)
 

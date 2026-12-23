@@ -225,3 +225,34 @@ final class StoredKeysTests: XCTestCase {
         XCTAssertEqual(BackdropControl.lastScreenKey, "backdropLastScreen")
     }
 }
+
+final class CameraKeepAliveTests: XCTestCase {
+    /// Since Record opens on the Script tab, the camera must not depend on the preview being visible.
+    func testRecordAndPresentKeepTheCameraOn() {
+        XCTAssertTrue(ShowController.Mode.record.keepsCameraOn)
+        XCTAssertTrue(ShowController.Mode.present.keepsCameraOn)
+        XCTAssertFalse(ShowController.Mode.backdrop.keepsCameraOn)
+        XCTAssertEqual(ShowController.Mode.record.monitorModes.first, .script)
+    }
+}
+
+final class FinishOnStarDefaultTests: XCTestCase {
+    private func defaults() -> UserDefaults {
+        let name = "FinishOnStarDefaultTests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    func testNewInstallsDontFinishOnStar() {
+        XCTAssertFalse(ScriptLibrary.loadAutoFinish(defaults()))
+    }
+
+    func testExistingOnIsTurnedOffOnceThenRespected() {
+        let d = defaults()
+        d.set(true, forKey: "autoFinish")
+        XCTAssertFalse(ScriptLibrary.loadAutoFinish(d), "0.20.1 moves everyone to off once")
+        d.set(true, forKey: "autoFinish")  // turned back on in Settings
+        XCTAssertTrue(ScriptLibrary.loadAutoFinish(d), "after the move, the person's choice stands")
+    }
+}

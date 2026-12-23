@@ -31,19 +31,29 @@ enum Finishing {
         case off, plain, captions
     }
 
-    static func finish(take: URL, to output: URL, loudnessTarget: Double, vertical: Vertical = .off) async throws -> Result {
+    /// `kept` is Clean Up's edit (the parts of the take that stay, in take time): the take is
+    /// finished as if it were only those parts, joined. Everything after (trim, loudness,
+    /// captions, the vertical version) works on the joined timeline, and the times in the
+    /// result are in it. Nil finishes the whole take. `language` is the script's ("ar").
+    static func finish(take: URL, to output: URL, loudnessTarget: Double, vertical: Vertical = .off,
+                       kept: [ClosedRange<Double>]? = nil, language: String? = nil) async throws -> Result {
         guard #available(macOS 26, *) else { throw Failure("Finishing needs macOS 26 or later.") }
         try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
         let asset = AVURLAsset(url: take)
-        let total = try await asset.load(.duration).seconds
+        let kept = kept.flatMap { $0.isEmpty ? nil : $0 }
+        let length = try await asset.load(.duration).seconds
+        let total = kept.map(Cleanup.length) ?? length
 
         // 1. Where the speaking starts and ends: from the transcript, then refined on the audio.
-        let samples = try await readMono(asset)
+        // With cuts, the kept parts are joined first (a short crossfade at each join), so
+        // everything from here on is measured on what's kept.
+        let original = try await readMono(asset)
+        let samples = kept.map { Cleanup.splice(original, kept: $0, sampleRate: sampleRate) } ?? original
         // Find the speech in the same aligned samples, so trim points and audio share one clock.
         let speechURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: speechURL) }
         try writePCM(samples, to: speechURL)
-        let speech = try await Transcription.segments(ofAudio: speechURL)
+        let speech = try await Transcription.segments(ofAudio: speechURL, language: language)
         guard let first = speech.first, let last = speech.last else {
             throw Failure("No speech was found in this take.")
         }
@@ -77,12 +87,12 @@ enum Finishing {
         // 3. One encode: the trimmed picture with the cleaned audio.
         let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                                 end: CMTime(seconds: end, preferredTimescale: 600))
-        let composition = try await compose(video: asset, range: range, audio: audioURL)
+        let composition = try await compose(video: asset, range: range, audio: audioURL, kept: kept)
         try await export(composition, videoComposition: nil, to: output)
 
         // 4. Captions and transcript from the finished file, and measure what was made.
         let base = output.deletingPathExtension()
-        let finishedSegments = try await Transcription.segments(of: output)
+        let finishedSegments = try await Transcription.segments(of: output, language: language)
         try Transcription.plainText(finishedSegments).write(to: base.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
         try Transcription.subtitles(finishedSegments).write(to: base.appendingPathExtension("srt"), atomically: true, encoding: .utf8)
 
@@ -235,7 +245,7 @@ enum Finishing {
         AVLinearPCMIsNonInterleaved: false, AVSampleRateKey: sampleRate,
     ]
 
-    private static func read(_ asset: AVAsset, channels: Int) async throws -> [Float] {
+    static func read(_ asset: AVAsset, channels: Int) async throws -> [Float] {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw Failure("This take has no audio.")
         }
@@ -265,7 +275,22 @@ enum Finishing {
         return samples
     }
 
-    private static func readMono(_ asset: AVAsset) async throws -> [Float] {
+    /// The take's words and when each was said, heard from the same aligned audio Finishing
+    /// cuts, so word times and cut points share one clock (for Clean Up).
+    static func words(of take: URL, language: String? = nil) async throws -> [Cleanup.Word] {
+        let samples = try await readMono(AVURLAsset(url: take))
+        let speechURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: speechURL) }
+        try writePCM(samples, to: speechURL)
+        let segments = try await Transcription.segments(ofAudio: speechURL, language: language)
+        return segments.flatMap { segment in
+            segment.words.isEmpty
+                ? [Cleanup.Word(start: segment.start, end: segment.end, text: segment.text)]
+                : segment.words.map { Cleanup.Word(start: $0.start, end: $0.end, text: $0.text) }
+        }
+    }
+
+    static func readMono(_ asset: AVAsset) async throws -> [Float] {
         try await read(asset, channels: 1)
     }
 
@@ -281,7 +306,7 @@ enum Finishing {
     }
 
     /// Uncompressed mono, for speech recognition.
-    private static func writePCM(_ samples: [Float], to url: URL) throws {
+    static func writePCM(_ samples: [Float], to url: URL) throws {
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
@@ -317,13 +342,25 @@ enum Finishing {
         }
     }
 
-    private static func compose(video asset: AVAsset, range: CMTimeRange, audio: URL) async throws -> AVComposition {
+    /// The picture for `range` with `audio` under it. With `kept`, `range` is on the joined
+    /// timeline and the picture is put together from the kept parts of the take, hard cuts,
+    /// without decoding anything (the export encodes once).
+    static func compose(video asset: AVAsset, range: CMTimeRange, audio: URL,
+                        kept: [ClosedRange<Double>]? = nil) async throws -> AVComposition {
         let composition = AVMutableComposition()
         guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first,
               let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
               let sound = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw Failure("Couldn't read the picture.") }
-        try video.insertTimeRange(range, of: sourceVideo, at: .zero)
+        if let kept {
+            let wanted = range.start.seconds...range.end.seconds
+            for piece in Cleanup.pieces(of: wanted, kept: kept) {
+                try video.insertTimeRange(CleanupRender.timeRange(piece.source), of: sourceVideo,
+                                          at: CMTime(seconds: piece.at, preferredTimescale: CleanupRender.timescale))
+            }
+        } else {
+            try video.insertTimeRange(range, of: sourceVideo, at: .zero)
+        }
         video.preferredTransform = try await sourceVideo.load(.preferredTransform)
         let audioAsset = AVURLAsset(url: audio)
         guard let cleaned = try await audioAsset.loadTracks(withMediaType: .audio).first else {
@@ -335,7 +372,7 @@ enum Finishing {
         return composition
     }
 
-    private static func export(_ composition: AVComposition, videoComposition: AVVideoComposition?, to output: URL) async throws {
+    static func export(_ composition: AVComposition, videoComposition: AVVideoComposition?, to output: URL) async throws {
         try? FileManager.default.removeItem(at: output)
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw Failure("Couldn't start the export.")

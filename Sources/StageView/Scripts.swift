@@ -167,6 +167,27 @@ final class ScriptLibrary: ObservableObject {
         var finished: URL?
         /// The 9:16 version made alongside it, if any.
         var finishedVertical: URL?
+        /// The cover still picked for a starred take ("<title> (Cover).jpg"), or why there's none.
+        var cover: Cover?
+        /// Clean Up's cuts (repeated lines, false starts, asides, long pauses), once looked for.
+        var cleanup: Cleanup.Plan?
+        /// The trailer planned from the take (its bites, title, end card and music), once opened.
+        var trailer: Trailer.Plan?
+    }
+
+    /// What `TakeCover` picked for a take, kept in takes.json. A take's `cover` is optional, so
+    /// takes.json files from before covers still load.
+    struct Cover: Codable, Hashable {
+        /// Nil when no frame was good enough (`note` says why).
+        var file: URL?
+        /// Seconds into the recording (the take's own clock, the same in every file of the take).
+        var time: Double?
+        var score: Double?
+        /// Which of the take's files the still came from, and that file.
+        var source: CoverSource
+        var sourceFile: URL
+        /// Why this frame, and which file it came from, in words.
+        var note: String
     }
 
     /// Finishing every best take: one first to check, then the rest after an OK.
@@ -191,8 +212,22 @@ final class ScriptLibrary: ObservableObject {
 
     /// Takes being finished right now, or that failed to finish.
     @Published private(set) var finishing: [Take.ID: FinishState] = [:]
-    @Published var autoFinish = UserDefaults.standard.object(forKey: "autoFinish") as? Bool ?? true {
+    /// Off by default since 0.20.1: a starred take still has its mistakes in, so finishing it
+    /// right away (vertical version and captions included) made files nobody could post.
+    /// Starring marks the best take and makes its cover; Finish (the wand) is pressed when ready.
+    @Published var autoFinish = ScriptLibrary.loadAutoFinish() {
         didSet { UserDefaults.standard.set(autoFinish, forKey: "autoFinish") }
+    }
+
+    /// One-time move to the new default: everyone starts with automatic finishing off in 0.20.1,
+    /// and can turn it back on in Settings → Recording → Finishing.
+    static func loadAutoFinish(_ defaults: UserDefaults = .standard) -> Bool {
+        let migrated = "autoFinishOffByDefault"
+        if !defaults.bool(forKey: migrated) {
+            defaults.set(false, forKey: "autoFinish")
+            defaults.set(true, forKey: migrated)
+        }
+        return defaults.object(forKey: "autoFinish") as? Bool ?? false
     }
     /// -14 LUFS for YouTube and social (PodGlue's master target), -16 for podcast audio.
     @Published var loudnessTarget = UserDefaults.standard.object(forKey: "loudnessTarget") as? Double ?? -14 {
@@ -204,22 +239,46 @@ final class ScriptLibrary: ObservableObject {
             .appendingPathComponent("StageView/Finished", isDirectory: true)
     }
 
-    /// Makes the finished version of a take, named after its script, in Movies/StageView/Finished.
+    /// The finished file for a script: Movies/StageView/Finished/<title>.mp4. The vertical
+    /// version and the cover sit next to it as "<title> (Vertical).mp4" and "<title> (Cover).jpg".
+    private func finishedFile(for scriptID: String) -> URL {
+        Self.finishedFolder.appendingPathComponent("\(Self.fileSafe(fileTitle(for: scriptID))).mp4")
+    }
+
+    /// The title finished files are named after: the script's heading, a PodGlue episode's title,
+    /// or the file's name.
+    func fileTitle(for scriptID: String) -> String {
+        entries.first { $0.id == scriptID }?.fileTitle
+            ?? Self.externalTitles[scriptID]
+            ?? URL(fileURLWithPath: scriptID).deletingPathExtension().lastPathComponent
+    }
+
+    /// Makes the finished version of a take, named after its script, in Movies/StageView/Finished,
+    /// then its cover still.
     func finish(_ takeID: Take.ID, in scriptID: String, completion: ((URL?) -> Void)? = nil) {
         guard finishing[takeID] != .working,
               let take = takeLog[scriptID]?.first(where: { $0.id == takeID }) else {
             completion?(nil)
             return
         }
-        let title = entries.first { $0.id == scriptID }?.fileTitle
-            ?? Self.externalTitles[scriptID]
-            ?? URL(fileURLWithPath: scriptID).deletingPathExtension().lastPathComponent
-        let output = Self.finishedFolder.appendingPathComponent("\(Self.fileSafe(title)).mp4")
+        let output = finishedFile(for: scriptID)
         finishing[takeID] = .working
         let target = loudnessTarget, vertical = vertical
+        // Clean Up's cuts, once they've been looked over (or made automatically on starring).
+        let plan = take.cleanup.flatMap { $0.reviewed || $0.automatic ? $0 : nil }
+        let cuts = plan?.applied ?? []
+        let kept = cuts.isEmpty ? nil : plan?.kept
+        let language = prompterScript(for: scriptID)?.languageCode
         Task { @MainActor [weak self] in
             do {
-                let result = try await Finishing.finish(take: take.file, to: output, loudnessTarget: target, vertical: vertical)
+                let result = try await Finishing.finish(take: take.file, to: output, loudnessTarget: target, vertical: vertical,
+                                                        kept: kept, language: language)
+                // The cover comes from the part that was kept, so it's a moment in the finished
+                // video: the trim, in take time, leaving out what Clean Up cut.
+                let start = result.trimmedStart, end = result.trimmedStart + result.duration
+                let window = kept.map { Cleanup.takeTime(start, kept: $0)...Cleanup.takeTime(end, kept: $0) } ?? start...end
+                let cover = await Self.makeCover(for: take.file, finished: output, window: window,
+                                                 excluding: cuts.map { $0.start...$0.end })
                 guard let self else { return }
                 finishing[takeID] = nil
                 if let index = takeLog[scriptID]?.firstIndex(where: { $0.id == takeID }) {
@@ -227,11 +286,15 @@ final class ScriptLibrary: ObservableObject {
                     for i in takeLog[scriptID]!.indices {
                         takeLog[scriptID]![i].finished = nil
                         takeLog[scriptID]![i].finishedVertical = nil
+                        takeLog[scriptID]![i].cover = nil
+                        takeLog[scriptID]![i].cleanup?.finishedCuts = nil
                     }
                     let verticalFile = output.deletingLastPathComponent()
                         .appendingPathComponent("\(output.deletingPathExtension().lastPathComponent) (Vertical).mp4")
                     takeLog[scriptID]![index].finished = result.file
                     takeLog[scriptID]![index].finishedVertical = vertical == .off ? nil : verticalFile
+                    takeLog[scriptID]![index].cover = cover
+                    if plan != nil { takeLog[scriptID]![index].cleanup?.finishedCuts = cuts.count }
                     saveTakes()
                 }
                 completion?(result.file)
@@ -240,6 +303,187 @@ final class ScriptLibrary: ObservableObject {
                 completion?(nil)
             }
         }
+    }
+
+    /// Takes whose cover is being picked outside Finishing (starred with Finish automatically off).
+    private var coversInProgress: Set<Take.ID> = []
+
+    /// Picks the cover for a starred take on its own, when it isn't being finished.
+    func makeCover(_ takeID: Take.ID, in scriptID: String) {
+        guard !coversInProgress.contains(takeID), finishing[takeID] != .working,
+              let take = takeLog[scriptID]?.first(where: { $0.id == takeID }) else { return }
+        coversInProgress.insert(takeID)
+        let output = finishedFile(for: scriptID)
+        Task { @MainActor [weak self] in
+            let cover = await Self.makeCover(for: take.file, finished: output, window: nil, excluding: [])
+            guard let self else { return }
+            coversInProgress.remove(takeID)
+            guard var takes = takeLog[scriptID], let index = takes.firstIndex(where: { $0.id == takeID }),
+                  takes[index].best else { return }
+            for i in takes.indices { takes[i].cover = nil }
+            takes[index].cover = cover
+            takeLog[scriptID] = takes
+            saveTakes()
+        }
+    }
+
+    /// Off the main thread at utility priority, so it never competes with a recording. Reads
+    /// the take's files only. Never throws: a failure is kept as the cover's note.
+    private static func makeCover(for take: URL, finished: URL, window: ClosedRange<Double>?,
+                                  excluding: [ClosedRange<Double>]) async -> Cover {
+        let output = TakeCover.coverURL(forFinished: finished)
+        let work = Task.detached(priority: .utility) {
+            try await TakeCover.make(take: take, to: output, window: window, excluding: excluding)
+        }
+        do {
+            let result = try await work.value
+            NSLog("StageView: cover for %@: %@ (%.1f s)", take.lastPathComponent,
+                  result.time.map { String(format: "%.2f s from %@, score %.2f", $0, result.source.label, result.score ?? 0) }
+                      ?? "none", result.elapsed)
+            return Cover(file: result.file, time: result.time, score: result.score, source: result.source,
+                         sourceFile: result.sourceFile, note: result.note)
+        } catch {
+            NSLog("StageView: couldn't pick a cover for %@: %@", take.lastPathComponent, error.localizedDescription)
+            let source = CoverSource.choose(for: take)
+            return Cover(file: nil, time: nil, score: nil, source: source.source, sourceFile: source.file,
+                         note: "No cover: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Clean Up
+
+    /// Takes whose mistakes are being looked for (listening to the take, then planning).
+    @Published private(set) var cleaningUp: Set<Take.ID> = []
+    /// The take open in Clean Up, if any.
+    @Published var review: CleanupReview?
+
+    /// Whether a take's script can be found for Clean Up: a script in the folder, or the
+    /// PodGlue episode that's open.
+    func canCleanUp(_ scriptID: String) -> Bool {
+        entries.contains { $0.id == scriptID } || external?.id == scriptID
+    }
+
+    /// The script a take was read from, as the prompter reads it (headings and notes aren't read).
+    func prompterScript(for scriptID: String) -> PrompterScript? {
+        if let external, external.id == scriptID { return script }
+        guard let entry = entries.first(where: { $0.id == scriptID }),
+              let text = try? String(contentsOf: entry.url, encoding: .utf8) else { return nil }
+        return PrompterScript(markdown: text, fallbackTitle: entry.url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// Opens Clean Up on a take: the cuts already planned for it, or, the first time, listens to
+    /// the take and plans them.
+    func openCleanup(_ takeID: Take.ID, in scriptID: String) {
+        guard let take = takeLog[scriptID]?.first(where: { $0.id == takeID }) else { return }
+        let review = CleanupReview(takeID: takeID, scriptID: scriptID, file: take.file, plan: take.cleanup)
+        self.review = review
+        guard take.cleanup == nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let plan = try await makePlan(for: take, in: scriptID)
+                review.plan = plan
+                review.state = .ready
+            } catch {
+                review.state = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func closeCleanup() {
+        review?.stop()
+        review = nil
+    }
+
+    /// Keeps the cuts as ticked in Clean Up and finishes the take with them.
+    func finishWithCuts(_ review: CleanupReview) {
+        guard var plan = review.plan else { return }
+        plan.reviewed = true
+        plan.automatic = false
+        store(plan, for: review.takeID, in: review.scriptID)
+        closeCleanup()
+        finish(review.takeID, in: review.scriptID)
+    }
+
+    /// "Finish a take as soon as I star it": Clean Up first, making every cut it's sure of, then
+    /// Finishing. The take then says how many cuts were made, so they can be looked over and
+    /// undone. A plan that's been looked over already is used as it is.
+    func cleanUpAndFinish(_ takeID: Take.ID, in scriptID: String) {
+        guard let take = takeLog[scriptID]?.first(where: { $0.id == takeID }), finishing[takeID] != .working else { return }
+        guard take.cleanup?.reviewed != true, canCleanUp(scriptID) else {
+            finish(takeID, in: scriptID)
+            return
+        }
+        finishing[takeID] = .working
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if var plan = try? await makePlan(for: take, in: scriptID) {
+                plan.automatic = true
+                store(plan, for: takeID, in: scriptID)
+            }
+            // Without a plan (no speech found, say), the take is finished as it is.
+            finishing[takeID] = nil
+            finish(takeID, in: scriptID)
+        }
+    }
+
+    struct CleanupFailure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
+    /// Listens to the take (once; the words are kept) and plans its cuts. The listening happens
+    /// off the main thread, at utility priority.
+    @MainActor
+    private func makePlan(for take: Take, in scriptID: String) async throws -> Cleanup.Plan {
+        guard #available(macOS 26, *) else { throw CleanupFailure("Clean Up needs macOS 26 or later.") }
+        guard let script = prompterScript(for: scriptID), !script.spoken.isEmpty else {
+            throw CleanupFailure("This take's script can't be found, so there's nothing to compare it with.")
+        }
+        cleaningUp.insert(take.id)
+        defer { cleaningUp.remove(take.id) }
+        let file = take.file, id = take.id, language = script.languageCode
+        let heard = Task.detached(priority: .utility) { () -> (words: [Cleanup.Word], duration: Double, levels: Cleanup.Levels) in
+            let words = try await CleanupTranscripts.words(for: file, id: id, language: language)
+            let asset = AVURLAsset(url: file)
+            let levels = try await Cleanup.Levels(samples: Finishing.readMono(asset), sampleRate: Finishing.sampleRate)
+            return (words, try await asset.load(.duration).seconds, levels)
+        }
+        let (words, duration, levels) = try await heard.value
+        guard !words.isEmpty else { throw CleanupFailure("No speech was found in this take.") }
+        let plan = Cleanup.plan(script: script, words: words, duration: duration, levels: levels)
+        store(plan, for: take.id, in: scriptID)
+        return plan
+    }
+
+    /// The Clean Up plan a trailer is cut from: the one looked over (or made on starring), or one
+    /// made now; nil when there's no script to compare the take with.
+    @MainActor
+    func cleanupForTrailer(_ take: Take, in scriptID: String) async -> Cleanup.Plan? {
+        if let plan = take.cleanup { return plan }
+        guard canCleanUp(scriptID) else { return nil }
+        return try? await makePlan(for: take, in: scriptID)
+    }
+
+    private func store(_ plan: Cleanup.Plan, for takeID: Take.ID, in scriptID: String) {
+        guard let index = takeLog[scriptID]?.firstIndex(where: { $0.id == takeID }) else { return }
+        takeLog[scriptID]![index].cleanup = plan
+        saveTakes()
+    }
+
+    // MARK: Trailer
+
+    /// The take open in the trailer sheet, if any (TrailerUI.swift).
+    @Published var trailerReview: TrailerReview?
+    /// Trailers being made right now, or that failed.
+    @Published var trailerMaking: [Take.ID: FinishState] = [:]
+    var trailerTasks: [Take.ID: Task<Void, Never>] = [:]
+
+    /// Keeps a take's trailer plan in takes.json.
+    func storeTrailer(_ plan: Trailer.Plan?, for takeID: Take.ID, in scriptID: String) {
+        guard let index = takeLog[scriptID]?.firstIndex(where: { $0.id == takeID }) else { return }
+        takeLog[scriptID]![index].trailer = plan
+        saveTakes()
     }
 
     // MARK: Batch
@@ -355,7 +599,10 @@ final class ScriptLibrary: ObservableObject {
         }
         takeLog[scriptID] = takes
         saveTakes()
-        if makeBest, autoFinish { finish(takeID, in: scriptID) }
+        // A starred take always gets a cover: with its finished version, or on its own.
+        if makeBest {
+            if autoFinish { cleanUpAndFinish(takeID, in: scriptID) } else { makeCover(takeID, in: scriptID) }
+        }
     }
 
     /// Stars the take just recorded (from the Recording saved bar, phone or Stream Deck).
@@ -510,6 +757,7 @@ final class ScriptLibrary: ObservableObject {
     /// Continuing the last take picks the script up again at the start of the line it stopped on.
     func recordingStarted(continuing: Bool = false) {
         pausedByRecording = false
+        stopTrailers()
         if continuing, let lastTake, lastTake.script == currentScriptID, let script,
            let saved = takeLog[lastTake.script]?.first(where: { $0.id == lastTake.take })?.prompterCursor {
             stop()
@@ -553,10 +801,16 @@ final class ScriptLibrary: ObservableObject {
         takes[index].prompterCursor = cursor
         takes[index].finished = nil
         takes[index].finishedVertical = nil
+        takes[index].cover = nil
+        // The cuts and the trailer were planned on the take before this part was added.
+        takes[index].cleanup = nil
+        takes[index].trailer = nil
         takeLog[lastTake.script] = takes
         saveTakes()
         restart()
-        if takes[index].best, autoFinish { finish(lastTake.take, in: lastTake.script) }
+        if takes[index].best {
+            if autoFinish { cleanUpAndFinish(lastTake.take, in: lastTake.script) } else { makeCover(lastTake.take, in: lastTake.script) }
+        }
     }
 
     func recordingFinished(file: URL?, duration: TimeInterval) {

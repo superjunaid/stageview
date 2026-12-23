@@ -4,8 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 HOST=${1:?Usage: scripts/install-remote.sh user@host}
-if ssh "$HOST" 'lsof -c StageView 2>/dev/null | grep -q "/Movies/StageView/.*\.mov"'; then
+# A take being recorded is open for writing; one being finished is only read (and its finished
+# copy written under Finished/). Both mean "not now", with different messages.
+if ssh "$HOST" 'bash -s' <<'CHECK'
+lsof -F an -c StageView 2>/dev/null | awk '/^a/ {m = $0} /^n/ {p = substr($0, 2); if (p ~ "/Movies/StageView/[^/]*[.]mov$" && m ~ "[wu]") f = 1} END {exit !f}'
+CHECK
+then
     echo "StageView is recording on $HOST right now. Not updating; try again when the take is done." >&2
+    exit 2
+fi
+if ssh "$HOST" 'lsof -c StageView 2>/dev/null | grep -q "/Movies/StageView/Finished/"'; then
+    echo "StageView is finishing a take on $HOST right now. Not updating; try again in a few minutes." >&2
     exit 2
 fi
 scp -q build/StageView.zip "$HOST:/tmp/StageView.zip"

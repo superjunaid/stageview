@@ -447,9 +447,14 @@ private struct TakeList: View {
                                 Text("\(Self.length(take.duration)) · \(take.recorded.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                CleanupNote(take: take, scriptID: scriptID)
                             }
                             Spacer()
+                            if scripts.canCleanUp(scriptID) {
+                                CleanupButton(take: take, scriptID: scriptID, titled: false)
+                            }
                             FinishControl(take: take, scriptID: scriptID)
+                            TrailerButton(take: take, scriptID: scriptID)
                             Button { NSWorkspace.shared.open(take.file) } label: { Image(systemName: "play.circle") }
                                 .help("Play the original take")
                             Button { NSWorkspace.shared.activateFileViewerSelecting([take.file]) } label: {
@@ -491,7 +496,10 @@ struct FinishControl: View {
             }
             .help("Couldn't finish: \(reason). Click to try again.")
         case nil:
-            if let finished = take.finished, FileManager.default.fileExists(atPath: finished.path) {
+            if scripts.cleaningUp.contains(take.id) {
+                // Starred with Finish automatically on: looking for mistakes before finishing.
+                EmptyView()
+            } else if let finished = take.finished, FileManager.default.fileExists(atPath: finished.path) {
                 if let vertical = take.finishedVertical, FileManager.default.fileExists(atPath: vertical.path) {
                     Button { NSWorkspace.shared.open(vertical) } label: {
                         Image(systemName: "rectangle.portrait.fill").foregroundStyle(.green)
@@ -504,8 +512,71 @@ struct FinishControl: View {
                 .help("Open the finished video")
             } else {
                 Button { scripts.finish(take.id, in: scriptID) } label: { Image(systemName: "wand.and.stars") }
-                    .help("Finish: trim the dead air, set the loudness, make captions")
+                    .help(Self.finishHelp(take.cleanup))
             }
+        }
+    }
+
+    /// Says when Finish will use the cuts looked over in Clean Up.
+    static func finishHelp(_ plan: Cleanup.Plan?) -> String {
+        let base = "Finish: trim the dead air, set the loudness, make captions"
+        guard let plan, plan.reviewed else { return base }
+        let cuts = plan.applied.count
+        return cuts == 0 ? base + " (no cuts chosen in Clean Up)"
+            : base + ", with the \(cuts) cut\(cuts == 1 ? "" : "s") you chose in Clean Up"
+    }
+}
+
+/// Opens Clean Up on a take, or shows it listening to the take.
+struct CleanupButton: View {
+    @EnvironmentObject var scripts: ScriptLibrary
+    let take: ScriptLibrary.Take
+    let scriptID: String
+    /// With its name (the Recording saved bar), or the icon alone (the take list).
+    let titled: Bool
+
+    var body: some View {
+        if scripts.finishing[take.id] == .working {
+            EmptyView()
+        } else if scripts.cleaningUp.contains(take.id) {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.small)
+                Text("Cleaning up…").font(.caption).foregroundStyle(.secondary)
+            }
+            .help("Listening to the take for repeated lines, false starts and long pauses")
+        } else {
+            Button { scripts.openCleanup(take.id, in: scriptID) } label: {
+                if titled {
+                    Label("Clean Up", systemImage: "scissors")
+                } else {
+                    Image(systemName: "scissors")
+                }
+            }
+            .help(take.cleanup?.reviewed == true
+                  ? "Clean Up: look over the cuts again"
+                  : "Clean Up: find repeated lines, false starts and long pauses, and check the cuts before finishing")
+        }
+    }
+}
+
+/// Under a take finished with Clean Up's cuts: how many, and a way to look them over.
+struct CleanupNote: View {
+    @EnvironmentObject var scripts: ScriptLibrary
+    let take: ScriptLibrary.Take
+    let scriptID: String
+
+    var body: some View {
+        if let plan = take.cleanup, let cuts = plan.finishedCuts, take.finished != nil, scripts.finishing[take.id] == nil {
+            Button {
+                scripts.openCleanup(take.id, in: scriptID)
+            } label: {
+                Text(plan.reviewed ? "Finished with \(cuts) cut\(cuts == 1 ? "" : "s")"
+                     : "Finished with \(cuts) cut\(cuts == 1 ? "" : "s"), review")
+                    .font(.caption)
+                    .foregroundStyle(plan.reviewed ? Color.secondary : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .help("Open Clean Up to see the cuts, and untick any you want back")
         }
     }
 }

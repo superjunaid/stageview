@@ -161,7 +161,7 @@ final class MCPServerTests: XCTestCase {
         }
         XCTAssertEqual(names, [
             "get_status", "set_mode", "start_recording", "stop_recording", "pause_recording", "resume_recording",
-            "continue_last_take", "star_best_take", "list_scripts", "load_script", "rehearse", "restart_script",
+            "continue_last_take", "star_best_take", "get_take_cover", "get_take_cleanup", "get_take_trailer_plan", "list_scripts", "load_script", "rehearse", "restart_script",
             "show_prompter", "hide_prompter", "set_prompter_click_through", "list_backgrounds", "go_live",
             "next_background", "previous_background", "blackout", "clear_backdrop", "next_slide", "previous_slide",
             "set_look", "show_lower_third", "hide_lower_third", "set_overlay", "set_all_overlays", "list_episodes",

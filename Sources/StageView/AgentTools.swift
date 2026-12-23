@@ -152,6 +152,84 @@ struct ScriptListing: Codable, Equatable {
     var open: Bool
 }
 
+/// A starred take and its cover, for get_take_cover.
+struct TakeCoverListing: Codable, Equatable {
+    var script: String
+    /// The take's file name.
+    var take: String
+    /// ISO 8601.
+    var recorded: String
+    /// Where the cover is; nil while it's being made or when there's none (see note).
+    var cover: String?
+    /// Seconds into the recording.
+    var time: Double?
+    var score: Double?
+    /// isoCamera, clean or program.
+    var source: String?
+    var sourceFile: String?
+    var note: String?
+}
+
+/// A take's Clean Up plan, for get_take_cleanup.
+struct TakeCleanupListing: Codable, Equatable {
+    struct CutListing: Codable, Equatable {
+        /// Seconds into the take.
+        var start: Double
+        var end: Double
+        /// retake, falseStart, offScript or pause.
+        var kind: String
+        var reason: String
+        var confidence: Double
+        /// The words it removes ("" for a pause).
+        var removed: String
+        /// Ticked: the cut is made when the take is finished.
+        var cut: Bool
+    }
+
+    var script: String
+    var take: String
+    /// ISO 8601.
+    var recorded: String
+    var summary: String
+    var reviewed: Bool
+    var automatic: Bool
+    /// Cuts in the finished file, once it's finished with them.
+    var finishedCuts: Int?
+    var note: String?
+    var cuts: [CutListing]
+}
+
+/// A take's trailer plan, for get_take_trailer_plan.
+struct TakeTrailerListing: Codable, Equatable {
+    struct BiteListing: Codable, Equatable {
+        /// hook, point, payoff or close.
+        var role: String
+        /// Seconds into the take.
+        var start: Double
+        var end: Double
+        var text: String
+        /// Other moments ready to swap in for this one.
+        var alternatives: Int
+    }
+
+    var script: String
+    var take: String
+    /// ISO 8601.
+    var recorded: String
+    var title: String
+    var titleFromModel: Bool
+    /// 30 or 45 (seconds).
+    var length: Int
+    /// Seconds of bites (the end card comes after).
+    var total: Double
+    var endCardText: String
+    var music: String?
+    var warnings: [String]
+    /// The files made from it, once made.
+    var made: [String]
+    var bites: [BiteListing]
+}
+
 struct BackgroundListing: Codable, Equatable {
     var id: String
     var name: String
@@ -179,6 +257,12 @@ protocol StudioControl: AnyObject {
     func setRecordingPaused(_ paused: Bool) throws
     func continueLastTake() throws
     func starBestTake() throws
+    /// Every starred take, newest first, with its cover.
+    func takeCovers() throws -> [TakeCoverListing]
+    /// Every take with a Clean Up plan, newest first.
+    func takeCleanups() throws -> [TakeCleanupListing]
+    /// Every take with a trailer plan, newest first.
+    func takeTrailers() throws -> [TakeTrailerListing]
 
     /// The script folder's scripts; refuses when no folder is chosen.
     func scripts() throws -> [ScriptListing]
@@ -276,6 +360,72 @@ final class AgentToolRunner {
         case "star_best_take":
             try studio.starBestTake()
             return done("Starred the last take as the best take.")
+        case "get_take_cover":
+            let covers = try studio.takeCovers()
+            guard !covers.isEmpty else { throw StudioRefusal("No take is starred yet, so there's no cover.") }
+            var listing = covers[0]
+            if let wanted = args["take"]?.stringValue, !wanted.isEmpty {
+                let match = try Self.pick(wanted, kind: "starred take", from: covers.enumerated().map {
+                    FuzzyMatch.Candidate(id: String($0.offset), name: $0.element.script, aliases: [$0.element.take])
+                })
+                listing = covers[Int(match.id) ?? 0]
+            }
+            let text: String
+            if let cover = listing.cover, let time = listing.time {
+                text = "Cover for \(listing.script): \(cover), at \(String(format: "%.2f", time)) s into \(listing.take)"
+                    + (listing.score.map { String(format: ", score %.2f", $0) } ?? "") + ". \(listing.note ?? "")"
+            } else {
+                text = "\(listing.script) has no cover yet. \(listing.note ?? "It's made when the take is finished.")"
+            }
+            return AgentReply(ok: true, text: text, data: .from(listing))
+        case "get_take_cleanup":
+            let plans = try studio.takeCleanups()
+            guard !plans.isEmpty else {
+                throw StudioRefusal("No take has been cleaned up yet. Clean Up runs when the person opens it on a take "
+                                    + "(the scissors), or when a take is starred with Finish automatically on.")
+            }
+            var listing = plans[0]
+            if let wanted = args["take"]?.stringValue, !wanted.isEmpty {
+                let match = try Self.pick(wanted, kind: "cleaned-up take", from: plans.enumerated().map {
+                    FuzzyMatch.Candidate(id: String($0.offset), name: $0.element.script, aliases: [$0.element.take])
+                })
+                listing = plans[Int(match.id) ?? 0]
+            }
+            let state = listing.finishedCuts.map { "finished with \($0) cut\($0 == 1 ? "" : "s")" }
+                ?? (listing.reviewed ? "looked over, not finished yet" : "not looked over yet")
+            var lines = ["\(listing.script) (\(listing.take)): \(listing.summary); \(state)."]
+            if let note = listing.note { lines.append(note) }
+            for cut in listing.cuts {
+                let words = cut.removed.isEmpty ? "" : ": \"\(cut.removed)\""
+                lines.append(String(format: "%@ %@ (%.1f s, %@)", Cleanup.clock(cut.start), cut.kind, cut.end - cut.start,
+                                    cut.cut ? "cut" : "kept") + "\(words). \(cut.reason).")
+            }
+            return AgentReply(ok: true, text: lines.joined(separator: "\n"), data: .from(listing))
+        case "get_take_trailer_plan":
+            let plans = try studio.takeTrailers()
+            guard !plans.isEmpty else {
+                throw StudioRefusal("No take has a trailer yet. A trailer is planned when the person opens Trailer "
+                                    + "(the film icon) on a take in StageView.")
+            }
+            var listing = plans[0]
+            if let wanted = args["take"]?.stringValue, !wanted.isEmpty {
+                let match = try Self.pick(wanted, kind: "take with a trailer", from: plans.enumerated().map {
+                    FuzzyMatch.Candidate(id: String($0.offset), name: $0.element.script, aliases: [$0.element.take])
+                })
+                listing = plans[Int(match.id) ?? 0]
+            }
+            var lines = [String(format: "%@ (%@): \"%@\"%@, %d bites, %.1f s of a %d s trailer.", listing.script, listing.take,
+                                listing.title, listing.titleFromModel ? " (title from the on-device model)" : "",
+                                listing.bites.count, listing.total, listing.length)]
+            lines += listing.warnings
+            for bite in listing.bites {
+                lines.append(String(format: "%@ %@ (%.1f s): ", bite.role, Cleanup.clock(bite.start), bite.end - bite.start)
+                             + "\"\(bite.text)\"" + (bite.alternatives > 0 ? " [\(bite.alternatives) other moment\(bite.alternatives == 1 ? "" : "s")]" : ""))
+            }
+            lines.append("End card: \(listing.endCardText.isEmpty ? "the title only" : "\"\(listing.endCardText)\"")."
+                         + " Music: \(listing.music ?? "none").")
+            lines.append(listing.made.isEmpty ? "Not made yet." : "Made: \(listing.made.joined(separator: ", ")).")
+            return AgentReply(ok: true, text: lines.joined(separator: "\n"), data: .from(listing))
 
         // Prompter
         case "list_scripts":
