@@ -32,7 +32,7 @@ final class PodGlueStudioTests: XCTestCase {
 
         studio.open(PodGlueEpisodeSummary(id: "e1", title: "First Light", seasonNumber: nil, episodeNumber: 4,
                                           stage: "pre_production", guestId: "g1"))
-        try await waitUntil { studio.guest != nil }
+        try await waitUntil { studio.guest != nil && !studio.loadingTakes }
 
         XCTAssertEqual(library.external?.id, "podglue:episode:e1")
         XCTAssertEqual(library.recordingName, "First Light")

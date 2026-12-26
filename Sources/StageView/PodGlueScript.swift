@@ -5,8 +5,13 @@ import Foundation
 /// aloud, and `reference` blocks (and cues) are `>` notes, shown but never read.
 enum PodGlueScriptMapper {
     static func markdown(for script: PodGlueEpisodeScript, title: String) -> String {
-        var out = ["# \(oneLine(title.isEmpty ? script.title : title))"]
-        for section in script.sections {
+        "# \(oneLine(title.isEmpty ? script.title : title))\n" + markdown(for: script.sections)
+    }
+
+    /// The sections alone, each starting on a new paragraph.
+    static func markdown(for sections: [PodGlueEpisodeScript.Section]) -> String {
+        var out: [String] = []
+        for section in sections {
             let heading = oneLine(section.title)
             if !heading.isEmpty { out += ["", "## \(heading)"] }
             for block in section.blocks {
@@ -55,8 +60,11 @@ enum LowerThirdPrefill {
 
     /// The new field values, given what's there now and what StageView filled in before (if anything).
     static func apply(current: Text, previouslyFilled: Text?, guest: PodGlueGuestCard) -> Text {
-        let new = Text(title: guest.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                       subtitle: (guest.headline ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+        // PodGlue says what goes in the lower third; an older reply has just the name and headline.
+        let title = guest.lowerThird?.name ?? guest.name
+        let subtitle = guest.lowerThird == nil ? guest.headline : guest.lowerThird?.subtitle
+        let new = Text(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                       subtitle: (subtitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
         func pick(_ now: String, _ before: String?, _ fill: String) -> String {
             now.isEmpty || now == before ? fill : now
         }

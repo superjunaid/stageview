@@ -55,9 +55,71 @@ struct PodGlueEpisodePage: Codable, Equatable {
 struct PodGlueEpisode: Codable, Identifiable, Hashable {
     let id: String
     let title: String
-    let stage: String
+    var stage: String
     let guestId: String?
     let showId: String
+    // Newer fields: optional, so an older reply still reads.
+    var seasonNumber: Int?
+    var episodeNumber: Int?
+    /// The episode's description, as plain text.
+    var notes: String?
+    var hasVideo: Bool?
+    var transcription: PodGlueTranscription?
+    /// The episode's page in PodGlue.
+    var appUrl: String?
+}
+
+/// The episode's transcription: `none`, `pending`, `processing`, `ready`, `error` or `skipped`.
+struct PodGlueTranscription: Codable, Hashable {
+    let status: String
+    let error: String?
+}
+
+/// One of an episode's takes in PodGlue (`GET /v1/episodes/{id}/takes`, newest first).
+struct PodGlueTake: Codable, Identifiable, Hashable {
+    let id: String
+    /// `video` or `audio`.
+    let kind: String
+    let durationSeconds: Double?
+    let createdAt: String
+    /// It's the episode's video (or audio) now.
+    var inUse: Bool?
+    /// A finished cut, listed apart from raw takes.
+    var finished: Bool?
+    /// `vertical`, `horizontal` or `square`, for a finished cut.
+    var variant: String?
+
+    /// PodGlue's timestamps come with anything from no fraction to microseconds.
+    var created: Date? {
+        let whole = createdAt.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+        return ISO8601DateFormatter().date(from: whole)
+    }
+}
+
+/// `GET /v1/episodes/{id}/takes/{takeId}`: where a take got to after Send.
+struct PodGlueTakeStatus: Decodable, Equatable {
+    struct Episode: Decodable, Equatable {
+        let id: String
+        let stage: String?
+        let transcription: PodGlueTranscription?
+        let appUrl: String?
+    }
+    let take: PodGlueTake
+    /// `uploaded`, `transcribing`, `ready`, `failed` or `not_started`.
+    let progress: String
+    /// With `not_started`: `not_owner`, `budget`, `skipped`, or nil when it can just be started.
+    let notStartedReason: String?
+    let episode: Episode
+}
+
+/// `POST /v1/episodes/{id}/choose-take`
+struct PodGlueChosenTake: Decodable, Equatable {
+    let take: PodGlueTake
+    /// `video_chosen` or `already_chosen`.
+    let outcome: String
+    let stage: String?
+    let transcription: String?
+    let transcriptionReason: String?
 }
 
 /// `GET /v1/episodes/{id}/script`
@@ -84,6 +146,32 @@ struct PodGlueEpisodeScript: Codable, Equatable {
     /// `recording_script` or `blueprint`.
     let source: String
     let sections: [Section]
+    /// Names this version of the script; saving an edit sends it back, so a change made in
+    /// PodGlue meanwhile is noticed (`409 script_changed`).
+    var version: String?
+
+    /// The version to send for an episode that has no script yet.
+    static let newVersion = "new"
+
+    /// The sections as PodGlue stores them: trimmed, without empty blocks and sections.
+    static func stored(_ sections: [Section]) -> [Section] {
+        sections.compactMap { section in
+            let blocks = section.blocks.compactMap { block -> Block? in
+                let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cue = block.cue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return text.isEmpty ? nil : Block(tone: block.tone, cue: cue.isEmpty ? nil : cue, text: text)
+            }
+            return blocks.isEmpty ? nil
+                : Section(title: section.title.trimmingCharacters(in: .whitespacesAndNewlines), blocks: blocks)
+        }
+    }
+}
+
+/// `PUT /v1/episodes/{id}/script`: saved, or refused because the script changed in PodGlue since
+/// it was read (`current` is nil when it was removed).
+enum PodGlueScriptSave: Equatable {
+    case saved(PodGlueEpisodeScript)
+    case changed(current: PodGlueEpisodeScript?)
 }
 
 struct PodGlueGuestCard: Codable, Equatable {
@@ -92,6 +180,13 @@ struct PodGlueGuestCard: Codable, Equatable {
     let headline: String?
     let bio: String?
     let avatarUrl: String?
+    /// What PodGlue says to put in the lower third (the subtitle falls back to the business name).
+    var lowerThird: LowerThird?
+
+    struct LowerThird: Codable, Equatable {
+        let name: String
+        let subtitle: String?
+    }
 }
 
 struct PodGlueUploadCreated: Codable, Equatable {
@@ -121,6 +216,9 @@ struct PodGlueAttachedTake: Decodable, Equatable {
     let transcription: String?
     /// With `not_queued`: `not_owner` or `budget`.
     let transcriptionReason: String?
+    /// `video_attached` (it's the episode's video), `video_kept` (the episode already had one, so
+    /// the take is only listed), and others for audio and finished cuts.
+    var outcome: String?
 }
 
 // MARK: - Errors
@@ -216,12 +314,54 @@ final class PodGlueAPI {
         try await send("GET", "guests/\(Self.segment(id))", as: PodGlueGuestCard.self)
     }
 
+    func takes(episode id: String) async throws -> [PodGlueTake] {
+        struct Reply: Decodable { let takes: [PodGlueTake] }
+        return try await send("GET", "episodes/\(Self.segment(id))/takes", as: Reply.self).takes
+    }
+
+    func takeStatus(episode id: String, take: String) async throws -> PodGlueTakeStatus {
+        try await send("GET", "episodes/\(Self.segment(id))/takes/\(Self.segment(take))", as: PodGlueTakeStatus.self)
+    }
+
     // Writes
+
+    /// Makes a take the episode's video, replacing the one it has. `409 episode_changed` when the
+    /// episode's video changed meanwhile.
+    func chooseTake(episode id: String, take: String) async throws -> PodGlueChosenTake {
+        struct Body: Encodable { let takeId: String }
+        return try await send("POST", "episodes/\(Self.segment(id))/choose-take", body: Body(takeId: take), as: PodGlueChosenTake.self)
+    }
 
     func setStage(episode id: String, to stage: PodGlueStage) async throws -> String {
         struct Body: Encodable { let stage: String }
         struct Reply: Decodable { let stage: String }
         return try await send("PATCH", "episodes/\(Self.segment(id))/stage", body: Body(stage: stage.rawValue), as: Reply.self).stage
+    }
+
+    /// Saves an edited script over the version it was read at. `title` is only sent when the
+    /// script has one of its own (otherwise it goes by the episode's).
+    func saveScript(episode id: String, version: String, title: String?,
+                    sections: [PodGlueEpisodeScript.Section]) async throws -> PodGlueScriptSave {
+        struct Body: Encodable { let version: String; let title: String?; let sections: [PodGlueEpisodeScript.Section] }
+        struct Changed: Decodable {
+            struct Body: Decodable { let code: String; let currentScript: PodGlueEpisodeScript? }
+            let error: Body
+        }
+        let (data, response) = try await exchange("PUT", "episodes/\(Self.segment(id))/script",
+                                                  body: Body(version: version, title: title, sections: sections))
+        if response.statusCode == 409, let changed = try? JSONDecoder().decode(Changed.self, from: data),
+           changed.error.code == "script_changed" {
+            return .changed(current: changed.error.currentScript)
+        }
+        try await check(response, data, "PUT", "episodes/script")
+        return .saved(try decode(data, "PUT episodes/script"))
+    }
+
+    /// `GET /v1/finishing-preset`, as sent: `FinishingPreset.read` checks it.
+    func finishingPreset() async throws -> Data {
+        let (data, response) = try await exchange("GET", "finishing-preset", body: Optional<NoBody>.none)
+        try await check(response, data, "GET", "finishing-preset")
+        return data
     }
 
     func createUpload(episode: String, filename: String, size: Int64, kind: String) async throws -> PodGlueUploadCreated {
@@ -247,10 +387,18 @@ final class PodGlueAPI {
         return try await send("POST", "uploads/\(Self.segment(id))/complete", body: Body(parts: parts), as: Reply.self).mediaUrl
     }
 
-    func attachTake(episode id: String, upload: String, kind: String, durationSeconds: Int) async throws -> PodGlueAttachedTake {
-        struct Body: Encodable { let uploadId: String; let kind: String; let durationSeconds: Int; let source: String }
+    /// `finished` marks a finished cut, listed apart from raw takes, with its shape (`horizontal`,
+    /// `vertical`) and its captions (.srt text). They're left out for a raw take.
+    func attachTake(episode id: String, upload: String, kind: String, durationSeconds: Int, finished: Bool = false,
+                    variant: String? = nil, captions: String? = nil) async throws -> PodGlueAttachedTake {
+        struct Body: Encodable {
+            let uploadId: String, kind: String, durationSeconds: Int, source: String
+            let finished: Bool?, variant: String?, captions: String?
+        }
         return try await send("POST", "episodes/\(Self.segment(id))/takes",
-                              body: Body(uploadId: upload, kind: kind, durationSeconds: durationSeconds, source: "stageview"),
+                              body: Body(uploadId: upload, kind: kind, durationSeconds: durationSeconds, source: "stageview",
+                                         finished: finished ? true : nil, variant: finished ? variant : nil,
+                                         captions: finished ? captions : nil),
                               as: PodGlueAttachedTake.self)
     }
 
@@ -265,6 +413,14 @@ final class PodGlueAPI {
 
     private func send<Body: Encodable, Reply: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
                                                          body: Body?, as: Reply.Type) async throws -> Reply {
+        let (data, response) = try await exchange(method, path, query: query, body: body)
+        try await check(response, data, method, path)
+        return try decode(data, "\(method) \(path)")
+    }
+
+    /// One request and its reply, whatever the status, with the token refreshed once if it ran out.
+    private func exchange<Body: Encodable>(_ method: String, _ path: String, query: [URLQueryItem] = [],
+                                           body: Body?) async throws -> (Data, HTTPURLResponse) {
         guard let tokens else { throw PodGlueError.notSignedIn }
         var request = URLRequest(url: url(path, query: query))
         request.httpMethod = method
@@ -277,20 +433,27 @@ final class PodGlueAPI {
         if response.statusCode == 401, Self.error(response: response, data: data).code == "invalid_token" {
             (data, response) = try await perform(request, token: try await tokens.accessToken(forceRefresh: true))
         }
-        guard (200..<300).contains(response.statusCode) else {
-            let error = Self.error(response: response, data: data)
-            NSLog("PodGlue %@ %@ failed: %d %@ (request %@)", method, path, response.statusCode,
-                  error.code ?? "", error.requestID ?? "none")
-            if response.statusCode == 403, error.code == "grant_revoked" || error.code == "no_grant" {
-                await tokens.signInEnded()
-                throw PodGlueError.signedOut
-            }
-            throw error
+        return (data, response)
+    }
+
+    /// Throws PodGlue's error for anything but a success; a grant that's gone signs StageView out.
+    private func check(_ response: HTTPURLResponse, _ data: Data, _ method: String, _ path: String) async throws {
+        guard !(200..<300).contains(response.statusCode) else { return }
+        let error = Self.error(response: response, data: data)
+        NSLog("PodGlue %@ %@ failed: %d %@ (request %@)", method, path, response.statusCode,
+              error.code ?? "", error.requestID ?? "none")
+        if response.statusCode == 403, error.code == "grant_revoked" || error.code == "no_grant" {
+            await tokens?.signInEnded()
+            throw PodGlueError.signedOut
         }
+        throw error
+    }
+
+    private func decode<Reply: Decodable>(_ data: Data, _ what: String) throws -> Reply {
         do {
             return try JSONDecoder().decode(Reply.self, from: data)
         } catch {
-            throw PodGlueError.badResponse("\(method) \(path): \(error)")
+            throw PodGlueError.badResponse("\(what): \(error)")
         }
     }
 

@@ -209,6 +209,10 @@ final class StoredKeysTests: XCTestCase {
         "transcribe", "useCountdown", "verticalVersion", "backdropLastScreen",
         // 0.18: web overlays.
         "webOverlays", "webOverlaysOn",
+        // PodGlue: "Last take: move to Post-Prod".
+        "podglueLastTakeMoves",
+        // PodGlue's last good finishing preset.
+        "finishingPreset",
     ]
 
     func testEveryKeyIsStillInUse() throws {

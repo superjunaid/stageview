@@ -229,10 +229,20 @@ final class ScriptLibrary: ObservableObject {
         }
         return defaults.object(forKey: "autoFinish") as? Bool ?? false
     }
+    /// How finished videos sound and look: PodGlue's preset while signed in, or StageView's own.
+    @Published var finishingPreset = FinishingPreset.builtIn
+    /// The loudness picked in Settings, which always wins over the preset; nil when none was.
+    @Published private(set) var loudnessChoice = UserDefaults.standard.object(forKey: "loudnessTarget") as? Double
     /// -14 LUFS for YouTube and social (PodGlue's master target), -16 for podcast audio.
-    @Published var loudnessTarget = UserDefaults.standard.object(forKey: "loudnessTarget") as? Double ?? -14 {
-        didSet { UserDefaults.standard.set(loudnessTarget, forKey: "loudnessTarget") }
+    var loudnessTarget: Double {
+        get { loudnessChoice ?? finishingPreset.loudness.targetLufs }
+        set {
+            loudnessChoice = newValue
+            UserDefaults.standard.set(newValue, forKey: "loudnessTarget")
+        }
     }
+    /// Why a finished file can't be written right now (it's being sent to PodGlue), or nil.
+    var finishBlocker: ((URL) -> String?)?
 
     static var finishedFolder: URL {
         FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
@@ -262,8 +272,13 @@ final class ScriptLibrary: ObservableObject {
             return
         }
         let output = finishedFile(for: scriptID)
+        if let reason = finishBlocker?(output) ?? finishBlocker?(Finishing.verticalFile(for: output)) {
+            finishing[takeID] = .failed(reason)
+            completion?(nil)
+            return
+        }
         finishing[takeID] = .working
-        let target = loudnessTarget, vertical = vertical
+        let target = loudnessTarget, vertical = vertical, preset = finishingPreset
         // Clean Up's cuts, once they've been looked over (or made automatically on starring).
         let plan = take.cleanup.flatMap { $0.reviewed || $0.automatic ? $0 : nil }
         let cuts = plan?.applied ?? []
@@ -272,7 +287,7 @@ final class ScriptLibrary: ObservableObject {
         Task { @MainActor [weak self] in
             do {
                 let result = try await Finishing.finish(take: take.file, to: output, loudnessTarget: target, vertical: vertical,
-                                                        kept: kept, language: language)
+                                                        kept: kept, language: language, preset: preset)
                 // The cover comes from the part that was kept, so it's a moment in the finished
                 // video: the trim, in take time, leaving out what Clean Up cut.
                 let start = result.trimmedStart, end = result.trimmedStart + result.duration
@@ -289,8 +304,7 @@ final class ScriptLibrary: ObservableObject {
                         takeLog[scriptID]![i].cover = nil
                         takeLog[scriptID]![i].cleanup?.finishedCuts = nil
                     }
-                    let verticalFile = output.deletingLastPathComponent()
-                        .appendingPathComponent("\(output.deletingPathExtension().lastPathComponent) (Vertical).mp4")
+                    let verticalFile = Finishing.verticalFile(for: output)
                     takeLog[scriptID]![index].finished = result.file
                     takeLog[scriptID]![index].finishedVertical = vertical == .off ? nil : verticalFile
                     takeLog[scriptID]![index].cover = cover
@@ -664,6 +678,14 @@ final class ScriptLibrary: ObservableObject {
         var titles = Self.externalTitles
         titles[external.id] = external.title
         UserDefaults.standard.set(titles, forKey: "externalScriptTitles")
+    }
+
+    /// The open episode's script was edited: put the new words on the prompter, at the same place.
+    func updateExternal(_ id: String, script fresh: PrompterScript) {
+        guard external?.id == id else { return }
+        stop()
+        script = fresh
+        cursor = min(cursor, fresh.spoken.count)
     }
 
     func closeExternal() {

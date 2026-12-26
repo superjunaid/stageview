@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=0.21.0  # keep in sync with MARKETING_VERSION in StageView.xcodeproj
+VERSION=0.22.0  # keep in sync with MARKETING_VERSION in StageView.xcodeproj
 
 # Universal binary: runs on both Apple silicon and Intel Macs.
 # Both triples write to the same output path, so copy each binary out before the next build.

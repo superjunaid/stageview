@@ -146,6 +146,10 @@ struct CameraSettings: View {
 
             Divider()
 
+            CanonSettingsSection(canon: camera.canon, recording: camera.isRecording || camera.countdown != nil)
+
+            Divider()
+
             PictureQualitySettingsSection(look: camera.pictureLook, signal: camera.signal)
                 .id(SettingsAnchor.pictureQuality)
 
@@ -209,10 +213,12 @@ struct RecordingSettings: View {
                     .help("Off: starring marks the best take and makes its cover; press Clean Up to check the cuts, then Finish (the wand). On: starring cleans up the take with every cut Clean Up is sure of and finishes it straight away; the take then says \u{201C}Finished with N cuts, review\u{201D} so you can look them over and undo any.")
                 SettingsRow("Loudness") {
                     Picker("Loudness", selection: $scripts.loudnessTarget) {
-                        Text("-14 LUFS (YouTube and social)").tag(-14.0)
-                        Text("-16 LUFS (podcast)").tag(-16.0)
+                        ForEach(scripts.finishingPreset.loudnessOptions(chosen: scripts.loudnessChoice)) {
+                            Text($0.label).tag($0.id)
+                        }
                     }
                     .labelsHidden()
+                    .help("Signed in to PodGlue, this follows PodGlue's finishing preset until you pick one yourself.")
                 }
                 SettingsRow("Vertical version") {
                     Picker("Vertical version", selection: $scripts.vertical) {

@@ -22,9 +22,26 @@ struct PodGlueUploadJob: Codable, Identifiable, Equatable {
     /// What PodGlue said about the transcript when the take was attached.
     var transcription: String?
     var transcriptionReason: String?
+    /// The take's id in PodGlue, and what happened to it (`video_attached`, `video_kept`…).
+    var takeID: String?
+    var outcome: String?
+    /// "Last take: move to Post-Prod" was ticked at Send.
+    var moveToPostProd: Bool?
+    /// How that went, in words, once it's done.
+    var stageNote: String?
+    /// A finished cut ("Send finished"), its shape in PodGlue's words, and the captions beside it.
+    var finished: Bool?
+    var variant: String?
+    var captionsFile: URL?
+    /// Why it went without captions, if it did.
+    var captionsNote: String?
+    /// When a finished cut's file was last written: finishing again writes the same file, and
+    /// parts of the old one mustn't be joined with parts of the new.
+    var fileModified: Date?
 
     /// What to tell the host once it's sent.
     var sentMessage: String {
+        if let captionsNote { return "Sent. \(captionsNote)" }
         guard transcription == "not_queued" || transcription == "failed" else { return "Sent." }
         switch transcriptionReason {
         case "not_owner": return "Sent. The show owner can start the transcript in PodGlue."
@@ -168,12 +185,17 @@ final class PodGlueUploader {
         progress(1)
 
         if !job.attached {
+            let captions = job.finished == true ? FinishedCaptions.read(job.captionsFile) : FinishedCaptions.Reading()
             let attached = try await api.attachTake(episode: job.episodeID, upload: job.uploadID!, kind: job.kind,
-                                                    durationSeconds: job.durationSeconds)
+                                                    durationSeconds: job.durationSeconds, finished: job.finished == true,
+                                                    variant: job.variant, captions: captions.text)
+            job.captionsNote = captions.note
             job.attached = true
             job.stage = attached.stage
             job.transcription = attached.transcription
             job.transcriptionReason = attached.transcriptionReason
+            job.takeID = attached.take?.id
+            job.outcome = attached.outcome
             save(job)
         }
         // Attaching moves Idea and Pre-Production episodes to In Studio on PodGlue's side.
@@ -182,7 +204,31 @@ final class PodGlueUploader {
             job.stage = try await api.setStage(episode: job.episodeID, to: .recorded)
             save(job)
         }
+        if job.moveToPostProd == true, job.stageNote == nil {
+            try await moveToPostProd(&job)
+            save(job)
+        }
         return job
+    }
+
+    /// The last take is in: on to Post-Prod, unless the episode is already there or further on.
+    /// The stage is read again first, because a send can finish long after it was attached. The
+    /// take is sent whatever happens here, so a refusal is told, not thrown.
+    private func moveToPostProd(_ job: inout PodGlueUploadJob) async throws {
+        let target = PodGlueStage.editing
+        do {
+            let now = try await api.episode(job.episodeID).stage
+            job.stage = now
+            guard let stage = PodGlueStage(rawValue: now), stage.order < target.order else {
+                job.stageNote = "The episode is already in \(PodGlueStage.label(for: now)), so it stayed there."
+                return
+            }
+            job.stage = try await api.setStage(episode: job.episodeID, to: target)
+            job.stageNote = "Moved to \(target.label)."
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            job.stageNote = "It couldn't be moved to \(target.label): \(error.localizedDescription)"
+        }
     }
 
     /// A new upload, or the parts the server already has for an earlier one.

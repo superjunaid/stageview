@@ -436,33 +436,37 @@ private struct TakeList: View {
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(Array(takes.enumerated().reversed()), id: \.element.id) { number, take in
-                        HStack(spacing: 8) {
-                            Button { scripts.toggleBest(take.id, in: scriptID) } label: {
-                                Image(systemName: take.best ? "star.fill" : "star")
-                                    .foregroundStyle(take.best ? Color.yellow : Color.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Button { scripts.toggleBest(take.id, in: scriptID) } label: {
+                                    Image(systemName: take.best ? "star.fill" : "star")
+                                        .foregroundStyle(take.best ? Color.yellow : Color.secondary)
+                                }
+                                .help(take.best ? "Best take. Click to unmark." : "Mark as the best take")
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Take \(number + 1)").fontWeight(take.best ? .bold : .regular)
+                                    Text("\(Self.length(take.duration)) · \(take.recorded.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    CleanupNote(take: take, scriptID: scriptID)
+                                }
+                                Spacer()
+                                if scripts.canCleanUp(scriptID) {
+                                    CleanupButton(take: take, scriptID: scriptID, titled: false)
+                                }
+                                FinishControl(take: take, scriptID: scriptID)
+                                TrailerButton(take: take, scriptID: scriptID)
+                                Button { NSWorkspace.shared.open(take.file) } label: { Image(systemName: "play.circle") }
+                                    .help("Play the original take")
+                                Button { NSWorkspace.shared.activateFileViewerSelecting([take.file]) } label: {
+                                    Image(systemName: "folder")
+                                }
+                                .help("Show in Finder")
                             }
-                            .help(take.best ? "Best take. Click to unmark." : "Mark as the best take")
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("Take \(number + 1)").fontWeight(take.best ? .bold : .regular)
-                                Text("\(Self.length(take.duration)) · \(take.recorded.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                CleanupNote(take: take, scriptID: scriptID)
-                            }
-                            Spacer()
-                            if scripts.canCleanUp(scriptID) {
-                                CleanupButton(take: take, scriptID: scriptID, titled: false)
-                            }
-                            FinishControl(take: take, scriptID: scriptID)
-                            TrailerButton(take: take, scriptID: scriptID)
-                            Button { NSWorkspace.shared.open(take.file) } label: { Image(systemName: "play.circle") }
-                                .help("Play the original take")
-                            Button { NSWorkspace.shared.activateFileViewerSelecting([take.file]) } label: {
-                                Image(systemName: "folder")
-                            }
-                            .help("Show in Finder")
+                            .buttonStyle(.borderless)
+                            // The full width, lined up with the take's name.
+                            SendFinishedNote(take: take, scriptID: scriptID).padding(.leading, 26)
                         }
-                        .buttonStyle(.borderless)
                     }
                 }
             }

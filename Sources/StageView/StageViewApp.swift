@@ -87,6 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         camera.continueBlocker = { [unowned self] file in
             podglue.isSending(file) ? "This take is being sent to PodGlue. Continue it once the send has finished." : nil
         }
+        podglue.recordingInProgress = { [unowned self] in camera.isRecording || camera.countdown != nil }
+        scripts.finishBlocker = { [unowned self] file in
+            podglue.isSending(file) ? "the last finished version is still being sent to PodGlue" : nil
+        }
         podglue.scripts = scripts
         podglue.lowerThird = (
             get: { [unowned self] in LowerThirdPrefill.Text(title: show.overlayTitle, subtitle: show.overlaySubtitle) },
@@ -98,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         podglue.start()
         show.webOverlays.attach(layers: camera.compositor.webOverlays, signal: camera.signal)
         show.start()
+        camera.canon.start(camera: camera)
         // Only closing the control window (not minimizing it) leaves StageView in the menu bar
         // without a Dock icon; a minimized window needs the Dock to come back from.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
@@ -168,10 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Lets an in-progress recording finish writing before quitting.
+    /// Lets an in-progress recording finish writing, and a Canon be let go, before quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard camera.isRecording else { return .terminateNow }
-        camera.stopRecording { sender.reply(toApplicationShouldTerminate: true) }
+        let canon = camera.canon
+        guard camera.isRecording || !canon.cameras.isEmpty else { return .terminateNow }
+        canon.stopConnecting()
+        let leave = { canon.letGo { sender.reply(toApplicationShouldTerminate: true) } }
+        if camera.isRecording { camera.stopRecording { leave() } } else { leave() }
         return .terminateLater
     }
 

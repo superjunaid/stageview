@@ -98,6 +98,8 @@ final class CameraController: ObservableObject {
     let framing = FramingGuides()
     private let formatStore = CameraFormatStore()
     /// The software look (Picture Quality) for the current camera, saved per camera.
+    /// Exposure and white balance on a Canon connected by USB.
+    let canon = CanonStudio()
     private(set) lazy var pictureLook = PictureLook(processor: compositor.look, cameraID: lookCameraID)
     /// Whose look applies: the camera's uniqueID, or none (the global look) for the test video.
     private var lookCameraID: String? { testSourceURL == nil ? selectedID : nil }

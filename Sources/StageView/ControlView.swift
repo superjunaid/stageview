@@ -50,6 +50,8 @@ struct ControlView: View {
         }
         .modifier(CleanupSheetHost())
         .modifier(TrailerSheetHost())
+        .modifier(EpisodeVideoQuestionHost())
+        .modifier(PodGlueScriptSheetHost())
     }
 }
 
@@ -695,13 +697,24 @@ private struct LowerThirdPanel: View {
     }
 }
 
-private struct RecordingSavedRow: View {
+struct RecordingSavedRow: View {
     @EnvironmentObject var camera: CameraController
     @EnvironmentObject var scripts: ScriptLibrary
     let url: URL
     let duration: TimeInterval
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            mainRow
+            // Sends the whole take, once its parts are joined.
+            PodGlueSendRow(file: url).disabled(camera.joining)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.green.opacity(0.08))
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 10) {
             if camera.joining {
                 ProgressView().controlSize(.small)
@@ -733,7 +746,6 @@ private struct RecordingSavedRow: View {
             }
             TranscriptStatus()
             Group {
-                SendToPodGlueControl(file: url)
                 if scripts.lastTake != nil {
                     Button { scripts.markLastTakeBest() } label: {
                         Label("Best Take",
@@ -754,7 +766,7 @@ private struct RecordingSavedRow: View {
                 }
                 Button("Open") { camera.openLastRecording() }
             }
-            // Send, Best Take and Finish act on the whole take, once its parts are joined.
+            // Best Take and Finish act on the whole take, once its parts are joined.
             .disabled(camera.joining)
             // Everything else about the take, out of the way.
             Menu {
@@ -788,9 +800,6 @@ private struct RecordingSavedRow: View {
                 .buttonStyle(.borderless)
                 .help("Dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.green.opacity(0.08))
     }
 
     private static func length(_ seconds: TimeInterval) -> String {
@@ -1214,6 +1223,7 @@ private struct CameraFeed: View {
                 HStack(spacing: 4) {
                     SignalIndicator(signal: camera.signal)
                     PictureQualityButton(look: camera.pictureLook)
+                    CanonPreviewButton(canon: camera.canon, recording: camera.isRecording || camera.countdown != nil)
                     Menu {
                         Section("Framing (preview and prompter only)") {
                             FramingMenuItems(guides: camera.framing)

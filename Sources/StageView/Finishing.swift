@@ -35,8 +35,10 @@ enum Finishing {
     /// finished as if it were only those parts, joined. Everything after (trim, loudness,
     /// captions, the vertical version) works on the joined timeline, and the times in the
     /// result are in it. Nil finishes the whole take. `language` is the script's ("ar").
+    /// `preset` has the rest of the sound and the vertical version's look.
     static func finish(take: URL, to output: URL, loudnessTarget: Double, vertical: Vertical = .off,
-                       kept: [ClosedRange<Double>]? = nil, language: String? = nil) async throws -> Result {
+                       kept: [ClosedRange<Double>]? = nil, language: String? = nil,
+                       preset: FinishingPreset = .builtIn) async throws -> Result {
         guard #available(macOS 26, *) else { throw Failure("Finishing needs macOS 26 or later.") }
         try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
         let asset = AVURLAsset(url: take)
@@ -64,7 +66,7 @@ enum Finishing {
         // 2. Clean the voice: high-pass, loudness, peak ceiling. Stereo, the same on both sides.
         let from = Int(start * sampleRate), to = min(samples.count, Int(end * sampleRate))
         var voice = Array(samples[from..<to])
-        highPass(&voice, cutoff: 80)
+        highPass(&voice, cutoff: preset.highPass.cutoffHz)
         // Gain to the target, limit the peaks, measure again and correct: limiting loud moments
         // pulls the overall level down a little, so repeat until it's on target.
         let measured = Loudness.integrated(left: voice, right: voice)
@@ -73,7 +75,8 @@ enum Finishing {
         var cleaned = voice
         for _ in 0..<4 {
             cleaned = voice.map { $0 * gain }
-            limit(&cleaned, ceilingDB: -2)  // sample peak -2 dB keeps true peak under about -1.5 dBTP
+            // Sample peaks half a dB lower keep the true peak under its ceiling (-2 dB for about -1.5 dBTP).
+            limit(&cleaned, ceilingDB: preset.loudness.truePeakDb - 0.5)
             let error = loudnessTarget - Loudness.integrated(left: cleaned, right: cleaned)
             if abs(error) < 0.2 || measured < -69 { break }
             gain *= Float(pow(10, error / 20))
@@ -99,12 +102,10 @@ enum Finishing {
         // 5. The 9:16 version, from the same composition (not from the finished file, so it's
         //    still one encode), framed on the face, with captions three words at a time.
         if vertical != .off {
-            let verticalURL = output.deletingLastPathComponent()
-                .appendingPathComponent("\(base.lastPathComponent) (Vertical).mp4")
             let faceX = await faceCenter(in: output)
-            let captions = vertical == .captions ? VerticalFrame.captions(from: finishedSegments) : []
-            let frame = try await VerticalFrame.videoComposition(for: composition, faceX: faceX, captions: captions)
-            try await export(composition, videoComposition: frame, to: verticalURL)
+            let captions = vertical == .captions ? VerticalFrame.captions(from: finishedSegments, style: preset.captions) : []
+            let frame = try await VerticalFrame.videoComposition(for: composition, faceX: faceX, captions: captions, preset: preset)
+            try await export(composition, videoComposition: frame, to: verticalFile(for: output))
         }
 
         let finishedAsset = AVURLAsset(url: output)
@@ -116,6 +117,12 @@ enum Finishing {
             duration: try await finishedAsset.load(.duration).seconds,
             loudness: Loudness.integrated(left: stereo.left, right: stereo.right),
             opening: finishedSegments.first.map { $0.text.split(separator: " ").prefix(6).joined(separator: " ") } ?? "")
+    }
+
+    /// The 9:16 version sits next to the finished file.
+    static func verticalFile(for output: URL) -> URL {
+        output.deletingLastPathComponent()
+            .appendingPathComponent("\(output.deletingPathExtension().lastPathComponent) (Vertical).mp4")
     }
 
     /// Where the speaker's face sits across the take (0 to 1 from the left): the median over a
@@ -448,7 +455,8 @@ enum VerticalFrame {
     static let size = CGSize(width: 1080, height: 1920)
 
     /// Three words per caption, breaking early at a sentence end or a pause.
-    static func captions(from segments: [Transcription.Segment]) -> [Caption] {
+    static func captions(from segments: [Transcription.Segment],
+                         style: FinishingPreset.Captions = FinishingPreset.builtIn.captions) -> [Caption] {
         let words = segments.flatMap { segment in
             segment.words.isEmpty ? [Transcription.Word(start: segment.start, end: segment.end, text: segment.text)] : segment.words
         }
@@ -456,14 +464,14 @@ enum VerticalFrame {
         var chunk: [Transcription.Word] = []
         func flush() {
             guard let first = chunk.first, let last = chunk.last else { return }
-            captions.append(Caption(start: first.start, end: last.end + 0.25, text: chunk.map(\.text).joined(separator: " ")))
+            captions.append(Caption(start: first.start, end: last.end + style.holdAfterSeconds, text: chunk.map(\.text).joined(separator: " ")))
             chunk = []
         }
         for (index, word) in words.enumerated() {
             chunk.append(word)
             let next = index + 1 < words.count ? words[index + 1] : nil
             let sentenceEnd = word.text.last.map { ".!?".contains($0) } ?? false
-            if chunk.count == 3 || sentenceEnd || next.map({ $0.start - word.end > 0.4 }) ?? true { flush() }
+            if chunk.count == style.wordsPerChunk || sentenceEnd || next.map({ $0.start - word.end > style.breakOnPauseSeconds }) ?? true { flush() }
         }
         flush()
         // A caption stays up until the next one starts, if that's soon.
@@ -474,8 +482,9 @@ enum VerticalFrame {
     }
 
     static func videoComposition(for composition: AVComposition, faceX: Double,
-                                 captions: [Caption]) async throws -> AVVideoComposition {
-        let images = captions.map { image(for: $0.text) }
+                                 captions: [Caption], preset: FinishingPreset = .builtIn) async throws -> AVVideoComposition {
+        let images = captions.map { image(for: $0.text, style: preset.captions) }
+        let centerY = preset.vertical.captionCenterYPx
         let starts = captions.map(\.start)
         let videoComposition = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             let source = request.sourceImage
@@ -488,8 +497,8 @@ enum VerticalFrame {
 
             let time = request.compositionTime.seconds
             if let index = starts.lastIndex(where: { $0 <= time }), time < captions[index].end, let caption = images[index] {
-                // Centred at y = 1480 from the top (Core Image counts from the bottom).
-                let y = size.height - 1480 - caption.extent.height / 2
+                // Centred at y = 1480 or so from the top (Core Image counts from the bottom).
+                let y = size.height - centerY - caption.extent.height / 2
                 frame = caption.transformed(by: CGAffineTransform(translationX: (size.width - caption.extent.width) / 2, y: y))
                     .composited(over: frame)
             }
@@ -500,22 +509,23 @@ enum VerticalFrame {
     }
 
     /// White bold text with a dark outline and shadow, up to two lines across 960 px.
-    static func image(for text: String) -> CIImage? {
-        let font = NSFont.systemFont(ofSize: 76, weight: .heavy)
+    static func image(for text: String, style: FinishingPreset.Captions = FinishingPreset.builtIn.captions) -> CIImage? {
+        let font = NSFont.systemFont(ofSize: style.font.sizePx, weight: .heavy)
+        let color = FinishingPreset.color(style.color) ?? .white
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
-        shadow.shadowBlurRadius = 10
+        shadow.shadowColor = (FinishingPreset.color(style.shadow.color) ?? .black).withAlphaComponent(style.shadow.opacity)
+        shadow.shadowBlurRadius = style.shadow.blurPx
         shadow.shadowOffset = NSSize(width: 0, height: -3)
         let fill = NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.white, .paragraphStyle: paragraph, .shadow: shadow,
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph, .shadow: shadow,
         ])
         let outline = NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.white, .paragraphStyle: paragraph,
-            .strokeColor: NSColor.black, .strokeWidth: 9,
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+            .strokeColor: FinishingPreset.color(style.outline.color) ?? .black, .strokeWidth: 9,
         ])
-        let width: CGFloat = 960
+        let width = style.maxWidthPx
         let bounds = fill.boundingRect(with: NSSize(width: width, height: 400), options: [.usesLineFragmentOrigin, .usesFontLeading])
         let height = ceil(bounds.height) + 40
         guard let context = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,

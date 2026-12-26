@@ -37,6 +37,14 @@ struct PodGlueSettings: View {
                     Text("Scripts shows a PodGlue source next to your folder. Recordings made from an episode can be sent to it.")
                         .foregroundStyle(.secondary)
                 }
+                Section {
+                    Toggle("Last take: move to Post-Prod", isOn: $podglue.lastTakeMovesStage)
+                } header: {
+                    Text("Sending")
+                } footer: {
+                    Text("Ticks this for you at Send. You can change it for each take. An episode never moves back from a later stage.")
+                        .foregroundStyle(.secondary)
+                }
                 if !podglue.jobs.isEmpty {
                     Section("Sending to PodGlue") {
                         ForEach(podglue.jobs) { job in
@@ -100,6 +108,7 @@ struct PodGlueSourcePicker: View {
 /// The PodGlue source in Scripts: pick a show, then an episode; its script goes on the prompter.
 struct PodGlueEpisodesView: View {
     @EnvironmentObject var podglue: PodGlueStudio
+    @EnvironmentObject var camera: CameraController
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,6 +150,14 @@ struct PodGlueEpisodesView: View {
                         }
                 }
             }
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, let episode = podglue.episodes.first(where: { $0.id == id }) {
+                    Button("Edit Script…") { podglue.editScript(of: episode) }.disabled(camera.isRecording)
+                }
+            } primaryAction: { ids in
+                // Double-click an episode to edit its script, as with a script in the folder.
+                if let id = ids.first, let episode = podglue.episodes.first(where: { $0.id == id }) { podglue.editScript(of: episode) }
+            }
             .overlay {
                 if podglue.episodes.isEmpty, let message = podglue.listMessage {
                     ContentUnavailableView {
@@ -162,18 +179,9 @@ struct PodGlueEpisodesView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
             }
-            if let guest = podglue.guest, podglue.openEpisodeID != nil {
+            if let episode = podglue.episode, podglue.openEpisodeID != nil {
                 Divider()
-                HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-                    Text(guest.name).bold().lineLimit(1)
-                    if let headline = guest.headline { Text(headline).foregroundStyle(.secondary).lineLimit(1) }
-                    Spacer()
-                }
-                .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .help("The lower third is filled from the guest, unless you typed your own")
+                PodGlueEpisodeCard(episode: episode)
             }
         }
         .onAppear { if podglue.shows.isEmpty { podglue.loadShows() } }
@@ -216,11 +224,10 @@ struct SendToPodGlueControl: View {
                     Text("Sending \(Int(fraction * 100))%").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .help("Sending to \u{201C}\(recording.episodeTitle)\u{201D}. It carries on after a restart.")
-            case .sent(let stage, let message):
+            case .sent(_, let message):
                 Label(message, systemImage: "checkmark.icloud.fill")
                     .foregroundStyle(.green)
                     .lineLimit(1)
-                    .help(stage.map { "\(message) The episode is now \(PodGlueStage.label(for: $0))." } ?? message)
             case .failed(let reason):
                 Button { podglue.send(file) } label: {
                     Label("Try Again", systemImage: "exclamationmark.triangle.fill")

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Keeps the PodGlue sign-in: hands out access tokens, refreshing them one at a time, and
 /// forgets them on sign out or when PodGlue stops accepting the refresh token.
@@ -114,13 +114,56 @@ final class PodGlueStudio: ObservableObject {
     @Published private(set) var listMessage: String?
 
     /// The episode open in the prompter, and its guest.
-    @Published private(set) var episode: PodGlueEpisode?
+    @Published var episode: PodGlueEpisode?
     @Published private(set) var guest: PodGlueGuestCard?
     @Published private(set) var loadingEpisodeID: String?
-    @Published private(set) var episodeMessage: String?
+    @Published var episodeMessage: String?
+    /// The guest's photo, once it's loaded.
+    @Published private(set) var guestPhoto: NSImage?
+    /// The episode's notes shown in full rather than the first lines.
+    @Published var showsAllNotes = false
+
+    // The open episode's takes in PodGlue, and choosing its video (PodGlueTakes.swift).
+    @Published var takes: [PodGlueTake] = []
+    var takesEpisodeID: String?
+    @Published var loadingTakes = false
+    @Published var takesMessage: String?
+    /// Waiting for a yes before replacing the episode's video.
+    @Published var videoChoice: VideoChoice?
+    @Published var choosingTakeID: String?
+    @Published var videoNote: VideoNote?
+
+    // Editing the open episode's script (PodGlueScriptEditor.swift).
+    /// The script as PodGlue has it, or nil when the episode has none yet.
+    @Published var episodeScript: PodGlueEpisodeScript?
+    /// The script open in the editor. It outlives a sign-out: what was typed is never dropped.
+    @Published var scriptDraft: PodGlueScriptDraft?
+    /// An episode to open in the editor as soon as its script is in.
+    var editWhenOpen: String?
+    /// A saved edit that's waiting for a recording to end before it goes on the prompter.
+    var scriptWaiting = false
+
+    /// When each finished cut that was sent was written, so a newer one can be sent too.
+    var sentVersions: [URL: Date] = [:]
+
+    // What happened to each sent recording (PodGlueTakes.swift).
+    @Published var sentTakes: [URL: SentTake] = [:]
+    var visibleRecordings: Set<URL> = []
+    var watchers: [URL: Task<Void, Never>] = [:]
+    /// Seconds before asking again how a take is getting on: 5, 10, 20, 40, then every minute.
+    var watchDelay: (Int) -> TimeInterval = { min(60, 5 * pow(2, Double($0 - 1))) }
+    /// Whether the camera is recording (nothing is asked of PodGlue meanwhile).
+    var recordingInProgress: () -> Bool = { false }
+
+    /// Settings: "Last take: move to Post-Prod" starts ticked at Send. Off by default.
+    @Published var lastTakeMovesStage = UserDefaults.standard.bool(forKey: "podglueLastTakeMoves") {
+        didSet { UserDefaults.standard.set(lastTakeMovesStage, forKey: "podglueLastTakeMoves") }
+    }
+    /// What was ticked for one recording, over the setting.
+    @Published private var lastTakeChoices: [URL: Bool] = [:]
 
     /// Sends by recording file.
-    @Published private(set) var sends: [URL: SendState] = [:]
+    @Published var sends: [URL: SendState] = [:]
     /// Unfinished and recent sends, for Settings → PodGlue.
     @Published private(set) var jobs: [PodGlueUploadJob] = []
     private var recordings: [URL: Recording] = [:]
@@ -134,18 +177,24 @@ final class PodGlueStudio: ObservableObject {
 
     private let tokenManager: PodGlueTokenManager?
     private let oauth: PodGlueOAuth
-    private let api: PodGlueAPI?
+    let api: PodGlueAPI?
+    private let session: URLSession
     private let uploader: PodGlueUploader?
-    private let uploadStore: PodGlueUploadStore
+    let uploadStore: PodGlueUploadStore
+    /// Where the last good finishing preset is kept.
+    let defaults: UserDefaults
     private let browser = PodGlueBrowserSignIn()
 
     init(config: PodGlueConfig = .current,
          tokenStore: @autoclosure () -> PodGlueTokenStore = KeychainTokenStore(),
          session: URLSession = .shared,
-         uploadStore: PodGlueUploadStore = PodGlueUploadStore()) {
+         uploadStore: PodGlueUploadStore = PodGlueUploadStore(),
+         defaults: UserDefaults = .standard) {
         self.config = config
+        self.defaults = defaults
         self.oauth = PodGlueOAuth(config: config, session: session)
         self.uploadStore = uploadStore
+        self.session = session
         guard config.isConfigured else {
             account = .unavailable
             tokenManager = nil
@@ -183,6 +232,7 @@ final class PodGlueStudio: ObservableObject {
     func start() {
         guard isSignedIn else { return }
         resumeUnfinishedSends()
+        loadFinishingPreset()
     }
 
     // MARK: Sign in
@@ -204,6 +254,7 @@ final class PodGlueStudio: ObservableObject {
                 account = .signedIn(email: tokens.email)
                 if source == .podglue { loadShows() }
                 resumeUnfinishedSends()
+                loadFinishingPreset()
             } catch PodGlueOAuth.Failure.cancelled {
                 account = .signedOut
             } catch {
@@ -242,6 +293,14 @@ final class PodGlueStudio: ObservableObject {
         if let episode, scripts?.external?.id == Self.scriptID(episode.id) { scripts?.closeExternal() }
         episode = nil
         guest = nil
+        guestPhoto = nil
+        lastTakeChoices = [:]
+        episodeScript = nil
+        editWhenOpen = nil
+        scriptWaiting = false
+        sentVersions = [:]
+        forgetTakes()
+        forgetFinishingPreset()
         listMessage = nil
         episodeMessage = nil
     }
@@ -337,6 +396,12 @@ final class PodGlueStudio: ObservableObject {
                 let (episode, script) = try await (episodeReply, scriptReply)
                 guard let self, loadingEpisodeID == summary.id else { return }
                 self.episode = episode
+                episodeScript = script
+                scriptWaiting = false
+                guest = nil
+                guestPhoto = nil
+                showsAllNotes = false
+                loadTakes()
                 let external = ScriptLibrary.ExternalScript(id: Self.scriptID(episode.id), title: episode.title)
                 if let script {
                     scripts?.open(external: external, script: PodGlueScriptMapper.prompterScript(for: script, title: episode.title))
@@ -346,18 +411,32 @@ final class PodGlueStudio: ObservableObject {
                     episodeMessage = "This episode doesn't have a script yet. Recordings still go to it."
                 }
                 loadingEpisodeID = nil
-                guest = nil
+                if editWhenOpen == episode.id { editScript() }
+                editWhenOpen = nil
                 if let guestID = episode.guestId {
                     let card = try? await api.guest(guestID)
                     guard self.episode?.id == episode.id, let card else { return }
                     guest = card
                     prefillLowerThird(from: card)
+                    loadPhoto(of: card)
                 }
             } catch {
                 guard let self, loadingEpisodeID == summary.id else { return }
                 loadingEpisodeID = nil
                 episodeMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// The guest's photo, over https only. It's a nicety: without it the card has a plain icon.
+    private func loadPhoto(of guest: PodGlueGuestCard) {
+        guard let url = guest.avatarUrl.flatMap(URL.init(string:)), url.scheme == "https" else { return }
+        let session = self.session
+        Task { @MainActor [weak self] in
+            guard let (data, response) = try? await session.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200, data.count < 10_000_000,
+                  let self, self.guest?.id == guest.id else { return }
+            guestPhoto = NSImage(data: data)
         }
     }
 
@@ -400,6 +479,7 @@ final class PodGlueStudio: ObservableObject {
     }
 
     func recordingFinished(file: URL?, duration: TimeInterval) {
+        showWaitingScript()
         defer { recordingEpisode = nil }
         guard let file, let target = recordingEpisode else { return }
         recordings[file] = Recording(file: file, duration: duration, episodeID: target.id, episodeTitle: target.title)
@@ -408,6 +488,7 @@ final class PodGlueStudio: ObservableObject {
     /// Continue This Take joined a new part onto `file`: it's now longer, and can be sent
     /// (again) as the whole take.
     func takeContinued(file: URL, duration: TimeInterval) {
+        showWaitingScript()
         recordingEpisode = nil
         if let recording = recordings[file] {
             recordings[file] = Recording(file: file, duration: duration, episodeID: recording.episodeID,
@@ -415,7 +496,13 @@ final class PodGlueStudio: ObservableObject {
         }
         if case .sending = sends[file] { return }
         sends[file] = nil
+        stopWatching(file)
+        sentTakes[file] = nil
     }
+
+    /// "Last take: move to Post-Prod" for one recording: what was ticked, or the setting.
+    func isLastTake(_ file: URL) -> Bool { lastTakeChoices[file] ?? lastTakeMovesStage }
+    func setLastTake(_ file: URL, _ on: Bool) { lastTakeChoices[file] = on }
 
     /// Whether `file` is being uploaded right now (it mustn't change underneath the upload).
     func isSending(_ file: URL) -> Bool {
@@ -437,8 +524,9 @@ final class PodGlueStudio: ObservableObject {
         }
         guard let recording = recordings[file] else { return }
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        let job = PodGlueUploadJob(file: file, episodeID: recording.episodeID, episodeTitle: recording.episodeTitle,
+        var job = PodGlueUploadJob(file: file, episodeID: recording.episodeID, episodeTitle: recording.episodeTitle,
                                    size: size, durationSeconds: Int(recording.duration.rounded()))
+        if isLastTake(file) { job.moveToPostProd = true }
         uploadStore.save(job)
         run(job)
     }
@@ -457,8 +545,9 @@ final class PodGlueStudio: ObservableObject {
         for job in uploadStore.load() where tasks[job.id] == nil { run(job) }
     }
 
-    private func run(_ job: PodGlueUploadJob) {
+    func run(_ job: PodGlueUploadJob) {
         guard let uploader, tasks[job.id] == nil else { return }
+        let job = Self.current(job)
         let file = job.file
         sends[file] = .sending(job.fraction)
         upsert(job)
@@ -477,10 +566,15 @@ final class PodGlueStudio: ObservableObject {
                 tasks[job.id] = nil
                 sends[file] = .sent(stage: done.stage, message: done.sentMessage)
                 upsert(done)
-                if let stage = done.stage, let episode, episode.id == done.episodeID {
-                    self.episode = PodGlueEpisode(id: episode.id, title: episode.title, stage: stage,
-                                                  guestId: episode.guestId, showId: episode.showId)
+                if done.finished == true {
+                    // A finished cut is only ever listed: nothing to follow, but the list has it now.
+                    sentVersions[file] = done.fileModified
+                    if episode?.id == done.episodeID { loadTakes() }
                 }
+                if let stage = done.stage, let episode, episode.id == done.episodeID {
+                    self.episode?.stage = stage
+                }
+                if done.finished != true { sent(done) }
             } catch is CancellationError {
                 self?.tasks[job.id] = nil
             } catch {

@@ -82,6 +82,8 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 - **Picture Quality looks** (Settings → Camera): Natural, Broadcast, Warm Studio and Vibrant presets, or your own exposure, contrast, saturation, warmth, tint and mild sharpening, saved per camera.
 - **Before and after:** compare against the untouched picture in your preview. Clean and ISO files are never graded.
 
+- **Canon camera controls (off until you turn them on):** change ISO, aperture, shutter and white balance on a Canon over USB, from Settings → Camera or the aperture button on the camera preview, while its picture goes over HDMI to your switcher or capture card. Tested with the EOS R; other models connect only when you press Connect. The camera's HDMI picture goes dark for about 5 seconds while StageView connects, so connect before a show.
+
 <!-- screenshot: Picture Quality panel next to the camera preview, with the Signal readout (suggested file: assets/stageview-picture.png) -->
 
 ### Web overlays
@@ -147,6 +149,11 @@ The tools: `get_status`, `set_mode`, `start_recording`, `stop_recording`, `pause
 ### PodGlue (optional)
 
 - **Connect to PodGlue:** sign in to see your shows and episodes, load episode scripts straight into the prompter (with the guest's name prefilled in the lower third), and **Send take** to upload a recording for editing.
+- **The episode beside your script:** its guest (photo, name, headline), stage and notes, and its takes in PodGlue with their length and date. **Use as Episode Video** picks the take the episode uses; if it already has a video, you're asked before it's replaced.
+- **Edit the script and save it back:** the pencil by the open episode (or a double-click in the list) opens its script with its sections, notes and cues in place. If someone changed it in PodGlue meanwhile, you see both versions and choose. Not while recording.
+- **Send finished to PodGlue:** under a finished take, uploads the finished video and its vertical version with captions, for editors to start from. They're listed apart from raw takes, and the episode's video stays as it is.
+- **One finishing preset:** signed in, Finishing uses the loudness, high-pass and caption style PodGlue uses. A loudness you pick in Settings always wins.
+- **What happens after Send:** the Recording saved bar follows the take (transcribing, ready, or why the transcript didn't start) and opens the episode in PodGlue. Tick **Last take: move to Post-Prod** to move the episode on once the take is in (off by default, in Settings → PodGlue); it never moves back.
 - StageView works fully without PodGlue. Nothing is sent until you sign in.
 
 ---

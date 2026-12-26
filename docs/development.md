@@ -136,6 +136,25 @@ swift scripts/make-icon.swift App/Assets.xcassets/AppIcon.appiconset
 
 `VERSION` in `build.sh` is the marketing version; keep it in sync with `MARKETING_VERSION` in `StageView.xcodeproj`. The build number (`CFBundleVersion`) is the commit count by default; set `BUILD_NUMBER` to override it, for example `BUILD_NUMBER=120 ./build.sh`. It must only go up between releases.
 
+## Canon camera controls
+
+`CanonProtocol.swift` holds the messages, setting codes and the conversation with a camera (`CanonSession`),
+with no USB in it, so `CanonCameraTests` runs it against a pretend camera. `CanonCamera.swift` sends the
+messages with Apple's ImageCaptureCore (`requestSendPTPCommand`). Canon's SDK isn't used.
+
+Measured on an EOS R with its HDMI picture going to a switcher:
+
+- The picture is dark while a Mac is connected without having taken control (`SetRemoteMode` 1), and
+  comes back once it has. So control is the first command, and it's held until the camera is let go.
+- The first command takes about 4 seconds to be answered, which is how long the picture stays dark.
+- Letting go is `SetRemoteMode` 0, `SetRemoteMode` 1, `SetEventMode` 0, then closing the session. The
+  picture stayed on after that.
+- ImageCaptureCore finds no camera from a program started over SSH. Open the app in the logged-in
+  session instead (`open StageView.app`).
+
+A model counts as tested (`CanonModel.tested`) once this has been checked on a real one. Others wait for
+Connect. StageView never connects to a camera while it's recording.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `swift build` and `swift test` on every pull request, on a GitHub-hosted macOS runner, with no secrets.
@@ -249,6 +268,12 @@ so it can be shared the same way.
 ## PodGlue
 
 The optional PodGlue client lives in `PodGlue*.swift`. It signs in with OAuth 2.0 authorization code + PKCE through the `stageview://oauth/callback` URL scheme, using the public client id in `Info.plist` (`PodGlueClientID`; it is not a secret). Tokens go in the Keychain. If the client id is empty, everything PodGlue stays hidden. Tests use `MockHTTP` and never reach the network.
+
+`PodGlueTakes.swift` has the episode's takes and what happens after Send. Choosing the episode's video reads the takes and the episode again right before asking and again before writing, because `choose-take` replaces whatever is there. A sent take's status is asked for only while its Recording saved bar is on screen and it's still transcribing (after 5, 10, 20, 40, then every 60 seconds), and never during a recording.
+
+`PodGlueScriptEditor.swift` edits an episode's script block by block, so what can't be edited goes back as it came, and saves it with the version it was read at (`409 script_changed` shows both). `PodGlueFinished.swift` sends finished files through the same uploader as raw takes; while one is uploading, Finishing won't write over it, and a file made again since an interrupted send starts a new upload.
+
+`FinishingPreset.swift` reads PodGlue's finishing preset at launch and after signing in, checks every value, and keeps the last good one for offline. Any version is used as long as its values pass `isUsable`, so PodGlue can change the preset without a StageView release. The built-in values are used when signed out or when there's no usable preset yet. Trailers keep their own fixed sound. Finishing doesn't enforce `maxLines` or change the picture's size: 1080 by 1920 is the only one accepted.
 
 ## AI agents (MCP)
 
