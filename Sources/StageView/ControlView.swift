@@ -468,6 +468,7 @@ private struct RecordControl: View {
                 } else {
                     DevicePickers()
                 }
+                AtemRecordingNote(switcher: camera.atem)
                 LevelMeter(level: camera.audioLevel).frame(width: 150, height: 5)
             }
 
@@ -1223,7 +1224,8 @@ private struct CameraFeed: View {
                 HStack(spacing: 4) {
                     SignalIndicator(signal: camera.signal)
                     PictureQualityButton(look: camera.pictureLook)
-                    CanonPreviewButton(canon: camera.canon, recording: camera.isRecording || camera.countdown != nil)
+                    CanonPreviewButton(canon: camera.canon, switcher: camera.atem, recording: camera.isRecording || camera.countdown != nil)
+                    AtemPreviewButton(switcher: camera.atem)
                     Menu {
                         Section("Framing (preview and prompter only)") {
                             FramingMenuItems(guides: camera.framing)

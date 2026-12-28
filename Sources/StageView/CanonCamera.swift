@@ -21,7 +21,7 @@ final class CanonStudio: NSObject, ObservableObject {
 
     private let defaults: UserDefaults
     private var browser: ICDeviceBrowser?
-    /// Connecting darkens the camera's picture for a few seconds, so never during a recording.
+    /// Connecting darkens the camera's picture for a few seconds, so never during a recording, here or on the ATEM.
     private var busy = false
     private var watching: AnyCancellable?
     /// Letting go of cameras: nothing connects again until that's done.
@@ -33,12 +33,12 @@ final class CanonStudio: NSObject, ObservableObject {
     }
 
     func start(camera: CameraController) {
-        watching = camera.$isRecording.combineLatest(camera.$countdown)
-            .map { $0 || $1 != nil }
+        watching = camera.$isRecording.combineLatest(camera.$countdown, camera.atem.$holdsCameras)
+            .map { $0 || $1 != nil || $2 }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.recordingChanged($0) }
-        busy = camera.isRecording || camera.countdown != nil
+        busy = camera.isRecording || camera.countdown != nil || camera.atem.holdsCameras
         searchIfOn()
     }
 

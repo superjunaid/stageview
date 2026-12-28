@@ -146,7 +146,11 @@ struct CameraSettings: View {
 
             Divider()
 
-            CanonSettingsSection(canon: camera.canon, recording: camera.isRecording || camera.countdown != nil)
+            CanonSettingsSection(canon: camera.canon, switcher: camera.atem, recording: camera.isRecording || camera.countdown != nil)
+
+            Divider()
+
+            AtemSettingsSection(switcher: camera.atem)
 
             Divider()
 

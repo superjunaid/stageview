@@ -100,6 +100,8 @@ final class CameraController: ObservableObject {
     /// The software look (Picture Quality) for the current camera, saved per camera.
     /// Exposure and white balance on a Canon connected by USB.
     let canon = CanonStudio()
+    /// The ATEM switcher the cameras go into, when there is one.
+    let atem = AtemSwitcher()
     private(set) lazy var pictureLook = PictureLook(processor: compositor.look, cameraID: lookCameraID)
     /// Whose look applies: the camera's uniqueID, or none (the global look) for the test video.
     private var lookCameraID: String? { testSourceURL == nil ? selectedID : nil }
@@ -135,6 +137,8 @@ final class CameraController: ObservableObject {
     /// A reason the take can't be continued right now (it's being sent to PodGlue, say).
     var continueBlocker: ((URL) -> String?)?
     var recordingName: (() -> String?)?
+    /// Named during the countdown, used when it ends.
+    private var pendingFiles: TakeJoin.Files?
 
     /// A take Continue This Take can add a part to.
     struct ContinuableTake: Equatable {
@@ -247,6 +251,8 @@ final class CameraController: ObservableObject {
             countdownTimer?.invalidate()
             countdown = nil
             pendingContinue = nil
+            pendingFiles = nil
+            atem.recordingEnded()
         } else if isRecording {
             stopRecording()
         } else {
@@ -257,12 +263,17 @@ final class CameraController: ObservableObject {
     /// Starts a recording after the countdown (when it's on).
     private func begin(continuing take: ContinuableTake?) {
         pendingContinue = take
-        guard useCountdown else { return startRecording() }
+        guard useCountdown else {
+            prepareFiles()
+            return startRecording()
+        }
         countdown = 3
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self, let count = countdown else { return timer.invalidate() }
             if count > 1 {
                 countdown = count - 1
+                // The ATEM gets the last second of the countdown to start in.
+                if count == 2 { prepareFiles() }
             } else {
                 timer.invalidate()
                 countdown = nil
@@ -271,31 +282,43 @@ final class CameraController: ObservableObject {
         }
     }
 
-    func startRecording() {
-        guard !isRecording else { return }
-        let take = pendingContinue
-        pendingContinue = nil
-        let files: TakeJoin.Files
+    /// Names the files about to be recorded, and starts the ATEM on the same name.
+    private func prepareFiles() {
+        let files = nextFiles(continuing: pendingContinue)
+        pendingFiles = files
+        atem.recordingBegan(name: files.program.deletingPathExtension().lastPathComponent)
+    }
+
+    private func nextFiles(continuing take: ContinuableTake?) -> TakeJoin.Files {
         if let take {
             // The same files as the take, as its next part, next to it.
             var number = take.parts + 1
             while take.files.part(number).all.contains(where: { FileManager.default.fileExists(atPath: $0.url.path) }) {
                 number += 1
             }
-            files = take.files.part(number)
+            return take.files.part(number)
         } else {
             let folder = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("StageView", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let title = recordingName?() ?? "StageView"
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-            let name = "\(recordingName?() ?? "StageView") \(formatter.string(from: .now))"
-            files = TakeJoin.Files(
+            let name = atem.together ? AtemRecording.fileName(title, at: .now) : "\(title) \(formatter.string(from: .now))"
+            return TakeJoin.Files(
                 program: folder.appendingPathComponent("\(name).mov"),
                 clean: saveCleanCopy ? folder.appendingPathComponent("\(name) (clean).mov") : nil,
                 isoCamera: recordISO ? folder.appendingPathComponent("\(name) ISO Camera.mov") : nil,
                 isoAudio: recordISO ? folder.appendingPathComponent("\(name) ISO Audio.wav") : nil)
         }
+    }
+
+    private func startRecording() {
+        guard !isRecording else { return }
+        let take = pendingContinue
+        pendingContinue = nil
+        let files = pendingFiles ?? nextFiles(continuing: take)
+        pendingFiles = nil
 
         activate()  // Keeps the camera running even if no program view is on screen.
         savedRecording = nil
@@ -341,6 +364,7 @@ final class CameraController: ObservableObject {
             completion?()
             return
         }
+        atem.recordingEnded()
         queue.async { [self] in
             guard let recorder else { return }
             self.recorder = nil

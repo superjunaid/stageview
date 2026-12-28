@@ -6,13 +6,16 @@ import SwiftUI
 /// Settings → Camera → Canon camera.
 struct CanonSettingsSection: View {
     @ObservedObject var canon: CanonStudio
+    @ObservedObject var switcher: AtemSwitcher
     let recording: Bool
+    private var busy: Bool { recording || switcher.holdsCameras }
 
     var body: some View {
         SettingsSection("Canon camera controls") {
             Toggle("Control a Canon over USB", isOn: $canon.enabled)
-                .disabled(recording)
-            if canon.enabled { CanonCameraList(canon: canon, recording: recording) }
+                .disabled(busy)
+            if switcher.holdsCameras { SettingsFooter("Can't change while the ATEM is recording or streaming.") }
+            if canon.enabled { CanonCameraList(canon: canon, recording: busy) }
             SettingsFooter("Changes the camera itself, so every app and recorder that gets its picture sees it. Keep its HDMI going to your switcher or capture card, and add a USB cable to this Mac. "
                            + "The camera's picture goes dark for about 5 seconds when StageView connects, and may blink when it lets go, so connect before a show.")
         }
@@ -61,7 +64,7 @@ private struct CanonCameraControls: View {
             case .connecting:
                 note("Connecting. The camera's picture comes back in a few seconds.")
             case .waiting:
-                note("Connects when the recording stops.")
+                note("Connects when nothing is recording or streaming.")
             case .untested:
                 note("StageView hasn't been tested with this model. Try it when you're not recording or streaming.")
                 connectButton("Connect")
@@ -113,6 +116,7 @@ private struct CanonSettingRow: View {
 /// On the camera preview while Canon control is on: the same controls, for during a show.
 struct CanonPreviewButton: View {
     @ObservedObject var canon: CanonStudio
+    @ObservedObject var switcher: AtemSwitcher
     let recording: Bool
 
     var body: some View {
@@ -127,7 +131,7 @@ struct CanonPreviewButton: View {
             .buttonStyle(.plain)
             .help("Canon camera controls: ISO, aperture, shutter and white balance")
             .popover(isPresented: $canon.showingPanel, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 12) { CanonCameraList(canon: canon, recording: recording) }
+                VStack(alignment: .leading, spacing: 12) { CanonCameraList(canon: canon, recording: recording || switcher.holdsCameras) }
                     .padding(16)
                     .frame(width: 340)
             }

@@ -71,7 +71,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Humblezone · MIT License</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>StageView lets your phone control the show over Wi-Fi.</string>
+	<string>StageView lets your phone control the show over Wi-Fi, and works with an ATEM switcher on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>StageView records your microphone along with the camera.</string>
 	<key>NSPrincipalClass</key>

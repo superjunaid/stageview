@@ -84,6 +84,8 @@ StageView does the studio part. Editors like [Scarlet](https://github.com/Forwar
 
 - **Canon camera controls (off until you turn them on):** change ISO, aperture, shutter and white balance on a Canon over USB, from Settings → Camera or the aperture button on the camera preview, while its picture goes over HDMI to your switcher or capture card. Tested with the EOS R; other models connect only when you press Connect. The camera's HDMI picture goes dark for about 5 seconds while StageView connects, so connect before a show.
 
+- **ATEM switcher (off until you turn it on):** see which camera is live and whether the ATEM is recording or streaming, and switch cameras from the camera preview. Needs the ATEM on your network, not Blackmagic's software. Turn on **Record on the ATEM too** and one press of Record starts both, with the same file name. While the ATEM is recording or streaming, StageView won't connect to a Canon. Tested with the ATEM Mini Extreme ISO.
+
 <!-- screenshot: Picture Quality panel next to the camera preview, with the Signal readout (suggested file: assets/stageview-picture.png) -->
 
 ### Web overlays

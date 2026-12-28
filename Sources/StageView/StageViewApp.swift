@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         podglue.start()
         show.webOverlays.attach(layers: camera.compositor.webOverlays, signal: camera.signal)
         show.start()
+        camera.atem.start()  // first, so a Canon waits until the ATEM has said if it's on air
         camera.canon.start(camera: camera)
         // Only closing the control window (not minimizing it) leaves StageView in the menu bar
         // without a Dock icon; a minimized window needs the Dock to come back from.
@@ -177,10 +178,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let canon = camera.canon
         guard camera.isRecording || !canon.cameras.isEmpty else { return .terminateNow }
+        if camera.atem.state.onAir, !canon.cameras.isEmpty, !Self.confirmQuitOnAir() { return .terminateCancel }
         canon.stopConnecting()
         let leave = { canon.letGo { sender.reply(toApplicationShouldTerminate: true) } }
         if camera.isRecording { camera.stopRecording { leave() } } else { leave() }
         return .terminateLater
+    }
+
+    /// Letting go of a Canon can blink its picture, which the ATEM would record or stream.
+    private static func confirmQuitOnAir() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "The ATEM is recording or streaming"
+        alert.informativeText = "Quitting StageView lets go of the Canon, and its picture may blink."
+        alert.addButton(withTitle: "Keep StageView Open")
+        alert.addButton(withTitle: "Quit Anyway")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// Files dropped on the Dock icon, or opened with `open -a StageView <files>`.

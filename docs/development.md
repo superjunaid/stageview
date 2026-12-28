@@ -155,6 +155,31 @@ Measured on an EOS R with its HDMI picture going to a switcher:
 A model counts as tested (`CanonModel.tested`) once this has been checked on a real one. Others wait for
 Connect. StageView never connects to a camera while it's recording.
 
+## ATEM switcher
+
+`AtemProtocol.swift` holds the packets, the status StageView shows and the conversation (`AtemLink`), with
+no networking, so `AtemTests` runs it against a pretend switcher. `AtemSwitcher.swift` carries it over UDP
+port 9910 with Network.framework.
+
+- Blackmagic doesn't publish this protocol. It follows
+  [sofie-atem-connection](https://github.com/Sofie-Automation/sofie-atem-connection) (MIT), checked against an
+  ATEM Mini Extreme ISO. A firmware update could change it.
+- Blackmagic's own SDK isn't used: its library only loads with library validation turned off.
+- Every numbered packet gets a receipt. Commands are sent again with the same number until the ATEM has
+  them, so a lost packet can't switch twice, and they're dropped, not replayed, when the connection is lost.
+- The ATEM sends its streaming key to everything that connects. `AtemBlock.read` drops it.
+
+Recording together (`AtemRecording`): the ATEM is given the file name in the last second of the countdown,
+and told to record once it reports that name back. It's stopped only if StageView started it. File names
+have no dots then, because the ATEM drops what follows one as an extension. A problem on the ATEM is shown by
+the Record button and never holds up StageView's own recording.
+
+To read a real switcher for 12 seconds without sending it any commands:
+
+```sh
+STAGEVIEW_ATEM=192.168.1.50 swift test --filter testRealSwitcher
+```
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `swift build` and `swift test` on every pull request, on a GitHub-hosted macOS runner, with no secrets.
