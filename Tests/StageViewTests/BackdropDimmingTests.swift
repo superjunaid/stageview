@@ -40,3 +40,33 @@ final class BackdropDimmingTests: XCTestCase {
         XCTAssertEqual(VideoBlur().brightness, 1)
     }
 }
+
+final class BackdropSpeedTests: XCTestCase {
+    func testRemembersOnlySpeedsItOffers() throws {
+        let name = "BackdropSpeedTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(BackdropSpeed.stored(defaults), 1)
+        defaults.set(0.5, forKey: BackdropSpeed.key)
+        XCTAssertEqual(BackdropSpeed.stored(defaults), 0.5)
+        for bad in [0, -1, 9] as [Double] {
+            defaults.set(bad, forKey: BackdropSpeed.key)
+            XCTAssertEqual(BackdropSpeed.stored(defaults), 1)
+        }
+    }
+
+    func testLabels() {
+        XCTAssertEqual(BackdropSpeed.choices.map(BackdropSpeed.label), ["25%", "50%", "75%", "Normal"])
+    }
+
+    func testVideosStartSilentAndTheSpeedCarriesOver() {
+        let before = UserDefaults.standard.object(forKey: BackdropSpeed.key)
+        defer { UserDefaults.standard.set(before, forKey: BackdropSpeed.key) }
+        let show = ShowController()
+        XCTAssertTrue(show.muted)
+        show.videoSpeed = 0.5
+        XCTAssertEqual(show.player.defaultRate, 0.5)
+        XCTAssertEqual(show.player.rate, 0, "changing the speed doesn't start a paused video")
+    }
+}

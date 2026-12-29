@@ -80,7 +80,16 @@ final class ShowController: ObservableObject {
     /// Shared with the video compositor, which runs off the main thread.
     private let videoBlur = VideoBlur()
     @Published var loopVideo = true
-    @Published var muted = false { didSet { player.isMuted = muted } }
+    /// Backdrop videos start silent every time StageView opens, so their sound can't get into a
+    /// recording by surprise. Turned on by hand, it stays on until StageView quits.
+    @Published var muted = true { didSet { player.isMuted = muted } }
+    /// How fast backdrop videos play; remembered.
+    @Published var videoSpeed = BackdropSpeed.stored(UserDefaults.standard) {
+        didSet {
+            UserDefaults.standard.set(videoSpeed, forKey: BackdropSpeed.key)
+            applyVideoSpeed()
+        }
+    }
 
     @Published var overlayTitle = "" { didSet { scheduleGraphicsUpdate() } }
     @Published var overlaySubtitle = "" { didSet { scheduleGraphicsUpdate() } }
@@ -371,6 +380,8 @@ final class ShowController: ObservableObject {
             options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled, .userInitiated],
             reason: "StageView is showing the backdrop")
         player.actionAtItemEnd = .pause
+        player.isMuted = muted
+        applyVideoSpeed()
         webOverlays.start()
         previewPlayer.isMuted = true
         timeObserver = player.addPeriodicTimeObserver(
@@ -630,6 +641,12 @@ final class ShowController: ObservableObject {
         updateCameraBackground()
         currentTime = 0
         duration = 0
+    }
+
+    /// `play()` uses the default rate, so looping, restarting and the next video keep the speed.
+    private func applyVideoSpeed() {
+        player.defaultRate = Float(videoSpeed)
+        if player.rate != 0 { player.rate = Float(videoSpeed) }
     }
 
     func togglePlay() {

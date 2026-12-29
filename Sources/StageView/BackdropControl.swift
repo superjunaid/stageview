@@ -93,3 +93,19 @@ extension ShowController {
         !(UserDefaults.standard.string(forKey: BackdropControl.lastScreenKey) ?? "").isEmpty
     }
 }
+
+/// The speeds a backdrop video can play at: slower is calmer behind someone talking.
+enum BackdropSpeed {
+    static let key = "backdropVideoSpeed"
+    static let choices: [Double] = [0.25, 0.5, 0.75, 1]
+
+    static func label(_ speed: Double) -> String {
+        speed == 1 ? "Normal" : "\(Int((speed * 100).rounded()))%"
+    }
+
+    /// The remembered speed, or normal when there's none or it isn't one of the choices.
+    static func stored(_ defaults: UserDefaults) -> Double {
+        guard let speed = defaults.object(forKey: key) as? Double, choices.contains(speed) else { return 1 }
+        return speed
+    }
+}

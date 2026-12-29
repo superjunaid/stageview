@@ -589,6 +589,16 @@ private struct LevelMeter: View {
     }
 }
 
+private struct BackdropSpeedPicker: View {
+    @ObservedObject var show: ShowController
+
+    var body: some View {
+        Picker("Video speed", selection: $show.videoSpeed) {
+            ForEach(BackdropSpeed.choices, id: \.self) { Text(BackdropSpeed.label($0)).tag($0) }
+        }
+    }
+}
+
 private struct VideoTransport: View {
     @EnvironmentObject var show: ShowController
 
@@ -606,12 +616,20 @@ private struct VideoTransport: View {
                 show.scrubbing = editing
             }
             Text(timecode(show.duration)).monospacedDigit().foregroundStyle(.secondary)
+            Menu {
+                BackdropSpeedPicker(show: show).pickerStyle(.inline)
+            } label: {
+                Text(BackdropSpeed.label(show.videoSpeed)).monospacedDigit()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Video speed")
             Toggle(isOn: $show.loopVideo) { Image(systemName: "repeat") }
                 .help("Loop video")
             Toggle(isOn: $show.muted) {
                 Image(systemName: show.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
-            .help("Mute video sound")
+            .help(show.muted ? "Video sound is off. Click to turn it on." : "Video sound is on. Click to mute it.")
         }
         .toggleStyle(.button)
         .buttonStyle(.borderless)
@@ -957,6 +975,12 @@ struct ScreenSettings: View {
                 SettingsRow("Background brightness") {
                     PercentSlider(value: $show.backgroundBrightness, range: BackdropDimming.range)
                         .help("Dims the background on the backdrop when the TV is brighter than you on camera. Lower thirds and overlays stay at full brightness.")
+                }
+                SettingsRow("Video speed") {
+                    BackdropSpeedPicker(show: show)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .help("Slows down background videos so they're calmer behind you. Also next to the play button in Backdrop mode.")
                 }
                 Toggle("Hide the mouse pointer on the backdrop screen", isOn: $show.hideCursor)
                 SettingsFooter("None turns the backdrop off and frees the screen (also Show → Turn Backdrop Off, ⇧⌘O). During a show, Blackout (B) blanks it and Clear (⌘⌫) takes the background off.")
